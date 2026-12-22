@@ -1,5 +1,5 @@
--- Lets the queue put a workout or a run on the calendar. NOT applied to the
--- live project yet.
+-- Lets the queue put a workout or a run on the calendar. Applied to the
+-- live project as migration "claude_ops_plan"; kept here as the record of it.
 alter table public.claude_ops drop constraint claude_ops_op_check;
 alter table public.claude_ops add constraint claude_ops_op_check check (op in (
   'todo.add','todo.update','todo.result','goal.add','goal.step',
