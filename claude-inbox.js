@@ -1,0 +1,139 @@
+/* Terrain — Claude inbox core.
+   Applies the changes Claude has queued in public.claude_ops to the app's own
+   state. Free of DOM, Supabase and localStorage, like sync-core.js, so the
+   code the app ships is the code the tests drive.
+
+   Claude never writes terrain_state. It queues small requests; an open device
+   applies them to its own copy and pushes through SyncCore like any edit.
+
+   Applied ids are recorded inside the state itself (state.claudeOps), so the
+   change and the record of it always travel together. If a push loses to
+   another device, both roll back and the request, still pending in the
+   database, is applied again. A request is only reported as done once the
+   state containing it has reached the cloud.
+
+   Requests can add to-dos, goals and steps, attach results, and reschedule.
+   Nothing here can delete anything or tick anything off.
+*/
+(function(root,factory){
+  if(typeof module==='object'&&module.exports)module.exports=factory();
+  else root.ClaudeInbox=factory();
+})(typeof self!=='undefined'?self:this,function(){
+'use strict';
+
+var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5;
+var PRIORITY=['high','med','low'], EST=['5','15','30','60','90'];
+var ROLE=['claude','prep','you'];
+
+function str(v,max){ return typeof v==='string'?v.trim().slice(0,max):''; }
+function pick(v,list){ return list.indexOf(v)>=0?v:''; }
+function byId(list,id){ return id?(list||[]).find(function(x){return x.id===id;})||null:null; }
+function has(o,k){ return Object.prototype.hasOwnProperty.call(o,k); }
+function Reject(msg){ this.msg=msg; }
+function reject(msg){ throw new Reject(msg); }
+
+function date(v){
+  if(v==null||v==='')return null;
+  var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  var d=m&&new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+  if(!d||d.toISOString().slice(0,10)!==v)reject('Not a valid date: '+String(v).slice(0,40));
+  return v;
+}
+function links(v){
+  if(!Array.isArray(v))return [];
+  return v.filter(function(l){return l&&typeof l.url==='string'&&/^https:\/\/[^\s"'<>]+$/i.test(l.url);})
+    .slice(0,MAX_LINKS)
+    .map(function(l){return {url:l.url,label:str(l.label,80)||'Open link'};});
+}
+function linked(list,id,what){
+  if(!id)return null;
+  return byId(list,id)||reject('That '+what+' no longer exists');
+}
+function area(s,id){ return byId(s.areas,id)?id:''; }
+
+function openTodo(s,id){
+  var t=byId(s.todos,id)||reject('That to-do no longer exists');
+  if(t.done)reject('That to-do is already done');
+  return t;
+}
+function mark(t,p,today){
+  var c=t.claude=Object.assign({},t.claude);
+  if(pick(p.role,ROLE))c.role=p.role;
+  if(has(p,'note'))c.note=str(p.note,MAX_NOTE);
+  if(has(p,'links'))c.links=links(p.links);
+  c.at=today;
+  return c;
+}
+
+var OPS={
+  'todo.add':function(s,p,id,today){
+    var text=str(p.text,MAX_TEXT)||reject('No text');
+    var proj=linked(s.projects,p.projectId,'project');
+    var goal=linked(s.goals,p.goalId||(proj&&proj.goalId),'goal');
+    var t={id:id,text:text,done:false,priority:pick(p.priority,PRIORITY)||'med',due:date(p.due),created:today,
+      kind:p.kind==='maintenance'?'maintenance':'progress',est:pick(String(p.est||''),EST),
+      projectId:proj?proj.id:'',goalId:goal?goal.id:'',
+      area:area(s,p.area)||(proj&&proj.area)||(goal&&goal.area)||'',focusLog:[]};
+    mark(t,p,today).added=true;
+    s.todos.push(t);
+  },
+  /* A new date only lands if the to-do still has the date Claude was looking
+     at, so it can never undo a date you changed in the meantime. */
+  'todo.update':function(s,p,id,today){
+    var t=openTodo(s,p.todoId);
+    if(has(p,'due')){
+      var due=date(p.due);
+      if(!has(p,'expectDue'))reject('No expected date given');
+      if((t.due||null)!==(p.expectDue||null))reject('The due date was changed since');
+      if(due&&t.due&&due>t.due)t.postpones=(t.postpones||0)+1;
+      t.due=due;
+    }
+    if(pick(p.priority,PRIORITY))t.priority=p.priority;
+    mark(t,p,today);
+  },
+  'todo.result':function(s,p,id,today){
+    var t=openTodo(s,p.todoId);
+    if(!str(p.note,MAX_NOTE)&&!links(p.links).length)reject('Empty result');
+    mark(t,{role:p.role,note:p.note||'',links:p.links||[]},today).ready=true;
+  },
+  'goal.add':function(s,p,id,today){
+    var title=str(p.title,MAX_TEXT)||reject('No title');
+    var steps=(Array.isArray(p.steps)?p.steps:[]).map(function(x){return str(x,MAX_TEXT);}).filter(Boolean);
+    s.goals.push({id:id,title:title,target:date(p.target),why:str(p.why,MAX_NOTE),area:area(s,p.area),created:today,
+      steps:steps.map(function(x,i){return {id:id+'_'+i,text:x,done:false,claude:true};})});
+  },
+  'goal.step':function(s,p,id){
+    var g=byId(s.goals,p.goalId)||reject('That goal no longer exists');
+    var text=str(p.text,MAX_TEXT)||reject('No text');
+    (g.steps=g.steps||[]).push({id:id,text:text,done:false,claude:true});
+  }
+};
+
+function ledger(s){ return Array.isArray(s.claudeOps)?s.claudeOps:(s.claudeOps=[]); }
+function appliedIds(s){ return s&&Array.isArray(s.claudeOps)?s.claudeOps.slice():[]; }
+
+/* Applies ops in order, mutating state. Returns
+   {applied:[id], already:[id], rejected:[{id,note}]}. Already-applied ids are
+   skipped, so a redelivered request is harmless. */
+function apply(state,ops,today){
+  var out={applied:[],already:[],rejected:[]};
+  var done=ledger(state);
+  ops.slice().sort(function(a,b){return a.seq-b.seq;}).forEach(function(o){
+    if(done.indexOf(o.id)>=0){ out.already.push(o.id); return; }
+    var fn=has(OPS,o.op)?OPS[o.op]:null;
+    try{
+      if(!fn)reject('Terrain does not know how to do that yet');
+      fn(state,o.payload||{},'c_'+o.id,today);
+      done.push(o.id);
+      out.applied.push(o.id);
+    }catch(e){
+      // One bad request must not hold up the ones behind it.
+      out.rejected.push({id:o.id,note:e instanceof Reject?e.msg:'Could not be applied: '+(e&&e.message)});
+    }
+  });
+  if(done.length>MAX_LEDGER)done.splice(0,done.length-MAX_LEDGER);
+  return out;
+}
+
+return {apply:apply, appliedIds:appliedIds, MAX_LEDGER:MAX_LEDGER};
+});

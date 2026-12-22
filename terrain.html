@@ -19,6 +19,7 @@ document.querySelector('meta[name="theme-color"]').setAttribute("content","#1314
 <!-- Firebase (cloud sync across devices) -->
 <script src="supabase.min.js"></script>
 <script src="sync-core.js"></script>
+<script src="claude-inbox.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -479,6 +480,7 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 .area-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-sm);border-color:var(--stone)}
 .metachip{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;color:var(--ink-soft);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-family:inherit;line-height:1.7}
 button.metachip{cursor:pointer}
+button.metachip.ready{color:var(--accent);border-color:var(--accent)}
 button.metachip:hover{border-color:var(--stone);color:var(--ink)}
 .metachip svg{width:11px;height:11px;flex:none;opacity:.8}
 .recbadge{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:600;color:var(--pine);background:var(--pine-bg);border-radius:6px;padding:1px 7px}
@@ -933,7 +935,11 @@ const Store={
       if(r.notes){r.noteLog.push({id:uid(),date:todayStr(),text:r.notes});delete r.notes;}
     });
   },
+  /* True from the moment something is edited until the save has been handed to
+     Sync, which covers the gap before the device is flagged dirty. */
+  pending:false, _saveSeq:0,
   save(){
+    const seq=++this._saveSeq;this.pending=true;
     clearTimeout(this.timer);
     this.timer=setTimeout(async()=>{
       try{
@@ -958,6 +964,7 @@ const Store={
         try{Sync.push(this.state,json);}catch(e){}
       }
       catch(e){console.warn('save failed',e);}
+      if(seq===this._saveSeq)this.pending=false;
     },350);
   }
 };
@@ -1893,7 +1900,7 @@ function vTodo(){
       '<span class="td-spine"'+(spine&&!x.done?' style="background:var(--'+spine+')"':'')+'></span>'+
       '<button class="chk'+(x.done?' on':'')+'" data-act="todo-toggle" data-id="'+x.id+'">'+svg(I.check)+'</button>'+
       '<div class="txt"><div class="t" style="'+(x.done?'text-decoration:line-through;color:var(--ink-faint)':'')+'">'+esc(x.text)+trail+'</div>'+
-      '<div class="sub" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">'+(x.recur?'<span class="recbadge">\u21bb '+recurLabel(x.recur)+'</span>':'')+(x.kind==='maintenance'?'<span class="metachip">Maintenance</span>':'')+metaChips(x)+(x.focusMin?'<button class="metachip" style="cursor:pointer" title="View / edit logged time" data-act="tlog-open" data-kind="todo" data-id="'+x.id+'">'+svg(I.clock)+fmtMin(x.focusMin)+'</button>':'')+'</div></div>'+
+      '<div class="sub" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">'+(x.recur?'<span class="recbadge">\u21bb '+recurLabel(x.recur)+'</span>':'')+(x.kind==='maintenance'?'<span class="metachip">Maintenance</span>':'')+metaChips(x)+claudeChip(x)+(x.focusMin?'<button class="metachip" style="cursor:pointer" title="View / edit logged time" data-act="tlog-open" data-kind="todo" data-id="'+x.id+'">'+svg(I.clock)+fmtMin(x.focusMin)+'</button>':'')+'</div></div>'+
       (x.priority==='high'&&!x.done?pill('High','var(--clay)','var(--clay-bg)'):'')+
       ((()=>{const rd=relDue(x.due);return rd&&!x.done?'<span class="tag" style="color:'+(rd.cls==='over'?'var(--clay)':'var(--ink-soft)')+'">'+rd.txt+'</span>':'';})())+
       (!x.done?focusBtn('todo',x.id):'')+
@@ -1955,6 +1962,13 @@ function metaChips(t){
   if(t.area&&areaName(t.area))out+='<span class="metachip">'+esc(areaName(t.area))+'</span>';
   if(t.est)out+='<span class="metachip">'+lbl(ESTS,String(t.est))+'</span>';
   return out;
+}
+function claudeChip(t){
+  const c=t.claude;if(!c)return '';
+  const label=c.ready?'Claude: ready':c.role==='claude'?'Claude is on it':c.role==='prep'?'Claude is prepping':c.added?'From Claude':c.note?'Claude\u2019s note':'';
+  if(!label)return '';
+  if(!c.note&&!(c.links||[]).length)return '<span class="metachip">'+label+'</span>';
+  return '<button class="metachip'+(c.ready?' ready':'')+'" title="See what Claude left here" data-act="claude-open" data-id="'+esc(t.id)+'">'+label+'</button>';
 }
 function goalCalc(g){
   const w=S().settings.goalWeights;
@@ -2037,7 +2051,8 @@ function completeTodo(t){
       t.recur.count=(t.recur.count||0)+1;
       const nd=recurNext(t);
       const ended=(t.recur.end==='date'&&t.recur.endDate&&nd>t.recur.endDate)||(t.recur.end==='count'&&t.recur.count>=(+t.recur.endN||1));
-      if(nd&&!ended){t.due=nd;t.done=false;t.completedAt=null;return;}
+      if(nd&&!ended){delete t.claude; // Claude's result was for the time just finished
+        t.due=nd;t.done=false;t.completedAt=null;return;}
     }
     t.done=true;t.completedAt=todayStr();
   }else{t.done=false;t.completedAt=null;}
@@ -2200,7 +2215,7 @@ function vGoals(){
     const vis=showDone?allSteps:allSteps.filter(s=>!s.done);
     const expanded=ui.goalOpen.has(g.id);
     const clip=expanded?vis:vis.slice(0,3);
-    const stepRow=s=>'<div class="row'+(s.done?' done':'')+'" data-drag-item data-id="'+s.id+'" style="padding:8px 2px"><span class="grip" data-grip aria-label="drag to reorder">'+svg(I.grip)+'</span><button class="chk round'+(s.done?' on':'')+'" data-act="step-toggle" data-goal="'+g.id+'" data-id="'+s.id+'">'+svg(I.check)+'</button><div class="txt"><div class="t" style="font-size:13.5px">'+esc(s.text)+'</div></div><button class="icon-btn" data-act="step-edit" data-goal="'+g.id+'" data-id="'+s.id+'" aria-label="edit step">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="step-del" data-goal="'+g.id+'" data-id="'+s.id+'">'+svg(I.trash)+'</button></div>';
+    const stepRow=s=>'<div class="row'+(s.done?' done':'')+'" data-drag-item data-id="'+s.id+'" style="padding:8px 2px"><span class="grip" data-grip aria-label="drag to reorder">'+svg(I.grip)+'</span><button class="chk round'+(s.done?' on':'')+'" data-act="step-toggle" data-goal="'+g.id+'" data-id="'+s.id+'">'+svg(I.check)+'</button><div class="txt"><div class="t" style="font-size:13.5px">'+esc(s.text)+'</div>'+(s.claude?'<div class="sub"><span class="metachip">From Claude</span></div>':'')+'</div><button class="icon-btn" data-act="step-edit" data-goal="'+g.id+'" data-id="'+s.id+'" aria-label="edit step">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="step-del" data-goal="'+g.id+'" data-id="'+s.id+'">'+svg(I.trash)+'</button></div>';
     const steps=clip.length?'<div data-draglist data-goalid="'+g.id+'">'+clip.map(stepRow).join('')+'</div>':'';
     const moreN=vis.length-clip.length;
     const ctl=[];
@@ -3397,6 +3412,8 @@ function openModal(opts){
     let inp;
     if(fl.type==='spanpreview')inp='<div class="span-prev" data-spanpreview="'+(fl.startKey||'date')+'" data-spanend="'+(fl.endKey||'endDate')+'"></div>';
     else if(fl.type==='note')inp='<p class="muted" style="font-size:13px;margin:0;line-height:1.5">'+esc(fl.value||'')+'</p>';
+    else if(fl.type==='claude')inp='<div style="font-size:13.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere">'+esc(fl.value||'')+'</div>'+
+      (fl.links||[]).filter(l=>/^https:\/\//i.test(l.url)).map(l=>'<div style="margin-top:10px"><a class="btn sm" target="_blank" rel="noopener noreferrer" href="'+esc(l.url)+'">'+esc(l.label)+'</a></div>').join('');
     else if(fl.type==='rich')inp=richEditor(fl.key,fl.value||'',fl.placeholder);
     else if(fl.type==='textarea')inp='<textarea class="inp" data-k="'+fl.key+'" placeholder="'+esc(fl.placeholder||'')+'">'+esc(fl.value||'')+'</textarea>';
     else if(fl.type==='select')inp='<select class="inp" data-k="'+fl.key+'">'+fl.options.map(o=>'<option value="'+esc(o.v)+'"'+(String(fl.value)===String(o.v)?' selected':'')+'>'+esc(o.l)+'</option>').join('')+'</select>';
@@ -4050,6 +4067,13 @@ const actions={
   'todo-add'(){const t=getInput('td-text');if(!t)return;const p=getInput('td-prio')||'med';const due=getInput('td-due')||null;S().todos.push({id:uid(),text:t,done:false,priority:p,due,created:todayStr()});commit();},
   'todo-toggle'(el){const t=S().todos.find(x=>x.id===el.dataset.id);if(t){completeTodo(t);commit();}},
   'na-ptask'(el){const p=S().projects.find(x=>x.id===el.dataset.proj);if(!p)return;const t=(p.tasks||[]).find(x=>x.id===el.dataset.id);if(t){t.status='done';commit();}},
+  'claude-open'(el){
+    const t=S().todos.find(x=>x.id===el.dataset.id);if(!t||!t.claude)return;
+    const c=t.claude;
+    openModal({title:t.text,ok:t.done?'Close':'Mark done',fields:[
+      {key:'_c',type:'claude',label:'From Claude \u00b7 '+(c.at?fmtDL(c.at):''),value:c.note||'',links:c.links||[]}
+    ],onSave(){if(!t.done){completeTodo(t);commit();}}});
+  },
   'todo-edit'(el){
     const t=S().todos.find(x=>x.id===el.dataset.id);if(!t)return;
     const r=t.recur||{};
@@ -4395,6 +4419,7 @@ const SUPABASE_URL='https://api.terrain-life.com';
 const SUPABASE_KEY='sb_publishable_o5gw22bIdHOHRll-EjQXbg_xLoOfPY4';
 const Sync={
   active:false, sb:null, uid:null, email:'', channel:null, core:null, _t:null, status:'',
+  backend:null, claudeChannel:null, _pushSeq:0, _pushing:false, _claudeBusy:false, _claudeT:null, _unreported:new Set(),
   /* Every push goes through SyncCore, which only writes when it can prove it is
      building on the cloud's current revision. The old rule here compared wall
      clocks and blind-upserted, so a device with a fast clock could overwrite
@@ -4402,27 +4427,28 @@ const Sync={
   buildCore(){
     const self=this;
     const meta=k=>Store.key+':sync:'+k;
-    this.core=SyncCore.createSync({
-      backend:{
-        async fetch(){
-          const r=await self.sb.from('terrain_state').select('data,updated_at').eq('user_id',self.uid).maybeSingle();
-          if(r.error||!r.data)return null;
-          return {rev:+(r.data.updated_at||0), data:r.data.data};
-        },
-        async insert(row){
-          const r=await self.sb.from('terrain_state').insert({user_id:self.uid,data:row.data,updated_at:row.rev});
-          if(r.error)return {ok:false,conflict:true};
-          return {ok:true};
-        },
-        async casUpdate(o){
-          // Conditional update: matches nothing once the revision has moved on.
-          const r=await self.sb.from('terrain_state')
-            .update({data:o.data,updated_at:o.rev})
-            .eq('user_id',self.uid).eq('updated_at',o.baseRev).select('updated_at');
-          if(r.error)return {ok:false};
-          return {ok:!!(r.data&&r.data.length)};
-        }
+    this.backend={
+      async fetch(){
+        const r=await self.sb.from('terrain_state').select('data,updated_at').eq('user_id',self.uid).maybeSingle();
+        if(r.error||!r.data)return null;
+        return {rev:+(r.data.updated_at||0), data:r.data.data};
       },
+      async insert(row){
+        const r=await self.sb.from('terrain_state').insert({user_id:self.uid,data:row.data,updated_at:row.rev});
+        if(r.error)return {ok:false,conflict:true};
+        return {ok:true};
+      },
+      async casUpdate(o){
+        // Conditional update: matches nothing once the revision has moved on.
+        const r=await self.sb.from('terrain_state')
+          .update({data:o.data,updated_at:o.rev})
+          .eq('user_id',self.uid).eq('updated_at',o.baseRev).select('updated_at');
+        if(r.error)return {ok:false};
+        return {ok:!!(r.data&&r.data.length)};
+      }
+    };
+    this.core=SyncCore.createSync({
+      backend:this.backend,
       store:{
         async getState(){const r=await window.storage.get(Store.key);return r&&r.value?r.value:null;},
         async setState(json){await window.storage.set(Store.key,json);},
@@ -4452,7 +4478,11 @@ const Sync={
       }
     });
   },
-  detach(){if(this.channel){try{this.sb.removeChannel(this.channel);}catch(e){}this.channel=null;}},
+  detach(){
+    if(this.channel){try{this.sb.removeChannel(this.channel);}catch(e){}this.channel=null;}
+    if(this.claudeChannel){try{this.sb.removeChannel(this.claudeChannel);}catch(e){}this.claudeChannel=null;}
+    clearTimeout(this._claudeT);
+  },
   async onUser(user){
     this.uid=user.id;
     this.email=user.email||'';
@@ -4461,6 +4491,7 @@ const Sync={
     this.active=true;
     this.attachListener();
     this.setStatus('synced');
+    this.pullClaude();
   },
   /* A local save. Mark the device dirty immediately so an interrupted push is
      still known to be pending, then push on a short debounce. */
@@ -4469,12 +4500,84 @@ const Sync={
     const self=this;
     try{this.core.markDirty();}catch(e){}
     if(!this.active)return;
+    const seq=++this._pushSeq;this._pushing=true;
     clearTimeout(this._t);
     this._t=setTimeout(function(){
+      const settled=function(){if(seq===self._pushSeq)self._pushing=false;};
+      // Read before the push starts, so only changes it contains are reported.
+      const sent=typeof ClaudeInbox==='undefined'?[]:ClaudeInbox.appliedIds(Store.state).filter(id=>self._unreported.has(id));
       self.core.push(Store.state).then(function(r){
-        self.setStatus(r&&r.status==='pushed'?'synced':'');
-      },function(){});
+        settled();
+        const ok=!!r&&r.status==='pushed';
+        self.setStatus(ok?'synced':'');
+        if(ok&&sent.length)self.reportClaude(sent.map(id=>({id:id,status:'applied'})));
+        // Lost to another device: Claude's changes rolled back with the rest
+        // and are still pending, so pick them up again.
+        else if(!ok&&self._unreported.size)self.pullClaudeSoon(3000);
+      },settled);
     },500);
+  },
+
+  /* ---- Claude's inbox ---------------------------------------------------
+     Claude queues changes in public.claude_ops and never writes
+     terrain_state. An open device applies them here, on top of the cloud's
+     current revision, and they then travel through the normal push. See
+     claude-inbox.js and supabase/claude_ops.sql. */
+  // Never apply under someone's fingers, or on top of an edit still in flight.
+  claudeQuiet(){
+    if(document.hidden||Store.pending||this._pushing||dragCtx)return false;
+    if($('#modal-root').innerHTML)return false;
+    const a=document.activeElement;
+    return !(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
+  },
+  pullClaudeSoon(ms){
+    const self=this;
+    clearTimeout(this._claudeT);
+    this._claudeT=setTimeout(function(){self.pullClaude();},ms);
+  },
+  async pullClaude(){
+    if(!this.active||!this.core||typeof ClaudeInbox==='undefined'||document.hidden)return;
+    if(this._claudeBusy){this.pullClaudeSoon(3000);return;}
+    this._claudeBusy=true;
+    let done=true;
+    try{done=await this._pullClaude();}catch(e){console.warn('Claude inbox failed',e);}
+    this._claudeBusy=false;
+    if(!done)this.pullClaudeSoon(10000);
+  },
+  // Resolves false when the moment was wrong and it should be tried again.
+  async _pullClaude(){
+    const uid=this.uid,core=this.core;
+    const ready=async()=>this.claudeQuiet()&&!(await core.isDirty());
+    if(!(await ready()))return false;
+    const devKey=Store.key+':claude-device';
+    const saved=await window.storage.get(devKey).catch(()=>null);
+    let dev=saved&&saved.value;
+    if(!dev){dev=Date.now().toString(36)+Math.random().toString(36).slice(2,10);await window.storage.set(devKey,dev);}
+    const r=await this.sb.rpc('claim_claude_ops',{p_device:dev});
+    if(r.error||!r.data||!r.data.length)return true;
+    const remote=await this.backend.fetch();
+    if(!remote||!(await ready()))return false;
+    if(remote.rev!==await core.getBase())await core.onRemote(remote);
+    if(!(await ready())||remote.rev!==await core.getBase())return false;
+    if(uid!==this.uid||!this.claudeQuiet())return true;
+    const out=ClaudeInbox.apply(Store.state,r.data,todayStr());
+    if(out.applied.length){
+      out.applied.forEach(id=>this._unreported.add(id));
+      commit();
+      toast('Claude made '+out.applied.length+(out.applied.length===1?' update':' updates'));
+    }
+    // "already" means the cloud copy we are level with contains it.
+    const now=out.already.map(id=>({id:id,status:'applied'})).concat(out.rejected.map(x=>({id:x.id,status:'rejected',note:x.note})));
+    if(now.length)await this.reportClaude(now);
+    return true;
+  },
+  async reportClaude(results){
+    // A lost report is harmless: the change is recorded in the state, so the
+    // next pull sees it is already there and reports it again.
+    try{
+      const r=await this.sb.rpc('resolve_claude_ops',{p_results:results});
+      if(!r.error)results.forEach(x=>this._unreported.delete(x.id));
+    }catch(e){}
   },
   attachListener(){
     this.detach();
@@ -4486,6 +4589,10 @@ const Sync={
         // Our own write echoes back; the core ignores anything matching our base.
         self.core.onRemote({rev:+(d.updated_at||0),data:d.data}).then(function(){},function(){});
       })
+      .subscribe();
+    // Its own channel, so a problem here can never take the main sync down.
+    this.claudeChannel=this.sb.channel('claude-ops-'+this.uid)
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'claude_ops',filter:'user_id=eq.'+this.uid},function(){self.pullClaudeSoon(400);})
       .subscribe();
   },
   login(){this._auth('signInWithPassword');},
@@ -4694,6 +4801,7 @@ const Sync={
 /* Debug handle. The app lives in a closure; this makes its state reachable
    from the console for diagnosing sync problems on a real device. It exposes
    nothing a script on this page couldn't already read from localStorage. */
+document.addEventListener('visibilitychange',function(){if(!document.hidden)Sync.pullClaude();});
 window.Terrain={Store:Store,Sync:Sync,ui:ui,SyncCore:typeof SyncCore!=='undefined'?SyncCore:null};
 (async function(){await Store.load();ui.calWeek=weekSun(ui.calWeek);ui.reviewWeek=null;render();Sync.init();})();
 })();
