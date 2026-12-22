@@ -318,3 +318,95 @@ test('a snapshot can be restored',async()=>{
   const snaps=await h.snaps();
   assert.ok(snaps.some(s=>s.reason==='before-restore'),'what was replaced is itself kept');
 });
+
+/* ---- slow and dropped connections --------------------------------------- */
+const tick=ms=>new Promise(r=>setTimeout(r,ms));
+// Every trip to the cloud takes a while in each direction.
+function slow(h,ms){
+  for(const k of ['fetch','insert','casUpdate']){
+    const f=h.backend[k].bind(h.backend);
+    h.backend[k]=async a=>{ await tick(ms); const r=await f(a); await tick(ms); return r; };
+  }
+}
+const current=note=>({local:{n:[note]},localMeta:{rev:'140'},cloud:{rev:140,data:JSON.stringify({n:[note]})}});
+
+test('a second edit made while the first is still saving is kept',async()=>{
+  const h=harness(current('start'));slow(h,8);
+  const live={n:['start','edit 1']};
+  const first=h.sync.push(live);
+  await tick(20);
+  live.n.push('edit 2');
+  await h.store.setState(JSON.stringify(live));await h.sync.markDirty();
+  const second=h.sync.push(live);
+  assert.deepStrictEqual([(await first).status,(await second).status],['pushed','pushed']);
+  assert.deepStrictEqual(h.cloudState().n,['start','edit 1','edit 2']);
+  assert.deepStrictEqual(h.localState().n,['start','edit 1','edit 2']);
+  assert.strictEqual(h.notices.length,0,'no false alarm about another device');
+  assert.strictEqual(await h.sync.isDirty(),false);
+});
+
+test('an edit saved mid-push stays saved and flagged if the app closes there',async()=>{
+  const h=harness(current('start'));slow(h,5);
+  const first=h.sync.push({n:['start','edit 1']});
+  await tick(8);
+  await h.store.setState(JSON.stringify({n:['start','edit 1','edit 2']}));await h.sync.markDirty();
+  await first;
+  assert.deepStrictEqual(h.localState().n,['start','edit 1','edit 2']);
+  assert.strictEqual(await h.sync.isDirty(),true);
+});
+
+test('our own echo arriving before the answer does not count as another device',async()=>{
+  const h=harness(current('start'));slow(h,8);
+  const p=h.sync.push({n:['start','edit']});
+  let echo;while(h.backend.row.rev===140)await tick(1);
+  echo=h.sync.onRemote({...h.backend.row});
+  assert.strictEqual((await p).status,'pushed');
+  assert.strictEqual((await echo).status,'ignored');
+  assert.strictEqual(h.adopted.length+h.notices.length,0);
+});
+
+test('a save that landed but whose answer was lost is recognised, even after reopening',async()=>{
+  const h=harness(current('start'));
+  const cas=h.backend.casUpdate.bind(h.backend);
+  h.backend.casUpdate=async a=>{ await cas(a); throw new Error('connection dropped'); };
+  await assert.rejects(h.sync.push({n:['start','edit 1']}));
+  h.backend.casUpdate=cas;
+  await h.store.setState(JSON.stringify({n:['start','edit 1','edit 2']}));
+  // A fresh core on the same storage, as after closing and reopening the app.
+  const again=createSync({backend:h.backend,store:h.store,now:()=>5000,notify:m=>h.notices.push(m)});
+  assert.strictEqual((await again.connect()).status,'pushed');
+  assert.deepStrictEqual(h.cloudState().n,['start','edit 1','edit 2']);
+  assert.strictEqual(h.notices.length,0);
+});
+
+test('not reaching the cloud changes nothing and keeps the edit pending',async()=>{
+  const h=harness(current('start'));
+  const f=h.backend.fetch;h.backend.fetch=async()=>{throw new Error('offline');};
+  await assert.rejects(h.sync.push({n:['start','edit']}));
+  assert.strictEqual(await h.sync.isDirty(),true);
+  assert.strictEqual(h.adopted.length,0);
+  h.backend.fetch=f;
+  assert.strictEqual((await h.sync.push({n:['start','edit']})).status,'pushed','one failure does not block the queue');
+});
+
+test('a waiting push does not overwrite a copy adopted ahead of it',async()=>{
+  const h=harness(current('start'));slow(h,5);
+  const theirs={rev:141,data:JSON.stringify({n:['from phone']})};
+  h.backend.beforeCas=b=>{b.row=theirs;};
+  const mine={n:['start','edit']};
+  const a=h.sync.push(mine),b=h.sync.push(mine);
+  assert.strictEqual((await a).status,'adopted');
+  assert.strictEqual((await b).status,'superseded');
+  assert.deepStrictEqual(h.cloudState().n,['from phone']);
+});
+
+test('an edit not yet saved is in the backup when another device wins',async()=>{
+  const h=harness(current('start'));
+  let pending=true;
+  const sync=createSync({backend:h.backend,store:h.store,now:()=>9000,notify:m=>h.notices.push(m),
+    flush:async()=>{ if(!pending)return false; pending=false; await h.store.setState(JSON.stringify({n:['start','just typed']})); return true; }});
+  const r=await sync.onRemote({rev:141,data:JSON.stringify({n:['from phone']})});
+  assert.strictEqual(r.reason,'conflict','said out loud, not silently');
+  const snaps=await sync.listSnapshots();
+  assert.deepStrictEqual(JSON.parse(await h.store.getMeta(snaps[0].id)).n,['start','just typed']);
+});

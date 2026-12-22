@@ -4419,7 +4419,7 @@ const SUPABASE_URL='https://api.terrain-life.com';
 const SUPABASE_KEY='sb_publishable_o5gw22bIdHOHRll-EjQXbg_xLoOfPY4';
 const Sync={
   active:false, sb:null, uid:null, email:'', channel:null, core:null, _t:null, status:'',
-  backend:null, claudeChannel:null, _pushSeq:0, _pushing:false, _claudeBusy:false, _claudeT:null, _unreported:new Set(),
+  backend:null, claudeChannel:null, _pushSeq:0, _pushing:false, _claudeBusy:false, _claudeT:null, _unreported:new Set(), _retryT:null, _retryMs:5000,
   /* Every push goes through SyncCore, which only writes when it can prove it is
      building on the cloud's current revision. The old rule here compared wall
      clocks and blind-upserted, so a device with a fast clock could overwrite
@@ -4427,22 +4427,30 @@ const Sync={
   buildCore(){
     const self=this;
     const meta=k=>Store.key+':sync:'+k;
+    /* Saves wait their turn, so a request that never answers would hold up the
+       rest. Give up after a minute; if it did land, the core recognises it. */
+    const within=p=>{
+      let t;
+      return Promise.race([p,new Promise((_,no)=>{t=setTimeout(()=>no(new Error('cloud took too long')),60000);})]).finally(()=>clearTimeout(t));
+    };
     this.backend={
       async fetch(){
-        const r=await self.sb.from('terrain_state').select('data,updated_at').eq('user_id',self.uid).maybeSingle();
-        if(r.error||!r.data)return null;
+        const r=await within(self.sb.from('terrain_state').select('data,updated_at').eq('user_id',self.uid).maybeSingle());
+        // Not reachable is not the same as empty: only a missing row is null.
+        if(r.error)throw new Error(r.error.message||'cloud not reachable');
+        if(!r.data)return null;
         return {rev:+(r.data.updated_at||0), data:r.data.data};
       },
       async insert(row){
-        const r=await self.sb.from('terrain_state').insert({user_id:self.uid,data:row.data,updated_at:row.rev});
+        const r=await within(self.sb.from('terrain_state').insert({user_id:self.uid,data:row.data,updated_at:row.rev}));
         if(r.error)return {ok:false,conflict:true};
         return {ok:true};
       },
       async casUpdate(o){
         // Conditional update: matches nothing once the revision has moved on.
-        const r=await self.sb.from('terrain_state')
+        const r=await within(self.sb.from('terrain_state')
           .update({data:o.data,updated_at:o.rev})
-          .eq('user_id',self.uid).eq('updated_at',o.baseRev).select('updated_at');
+          .eq('user_id',self.uid).eq('updated_at',o.baseRev).select('updated_at'));
         if(r.error)return {ok:false};
         return {ok:!!(r.data&&r.data.length)};
       }
@@ -4455,6 +4463,11 @@ const Sync={
         async getMeta(k){const r=await window.storage.get(meta(k));return r&&r.value!=null?r.value:null;},
         async setMeta(k,v){await window.storage.set(meta(k),v);},
         async delMeta(k){try{await window.storage.delete(meta(k));}catch(e){}}
+      },
+      async flush(){
+        if(!Store.pending)return false;
+        await window.storage.set(Store.key,JSON.stringify(Store.state));
+        return true;
       },
       notify(msg){try{toast(msg);}catch(e){}},
       onAdopt(st){try{Store.state=st;Store.ensure();render();}catch(e){}},
@@ -4481,15 +4494,35 @@ const Sync={
   detach(){
     if(this.channel){try{this.sb.removeChannel(this.channel);}catch(e){}this.channel=null;}
     if(this.claudeChannel){try{this.sb.removeChannel(this.claudeChannel);}catch(e){}this.claudeChannel=null;}
-    clearTimeout(this._claudeT);
+    clearTimeout(this._claudeT);clearTimeout(this._retryT);
   },
   async onUser(user){
     this.uid=user.id;
     this.email=user.email||'';
     this.buildCore();
-    try{await this.core.connect();}catch(e){console.warn('sync connect failed',e);}
+    let ok=true;
+    try{const r=await this.core.connect();ok=!!r&&r.status!=='error';}catch(e){ok=false;console.warn('sync connect failed',e);}
     this.active=true;
     this.attachListener();
+    this.setStatus(ok?'synced':'');
+    if(!ok)this.retrySoon();
+    this.pullClaude();
+  },
+  /* A save that could not reach the cloud stays on this device, flagged. Keep
+     trying, less and less often, instead of waiting for the next edit. */
+  retrySoon(){
+    const self=this;
+    clearTimeout(this._retryT);
+    this._retryT=setTimeout(function(){self.retry();},this._retryMs);
+    this._retryMs=Math.min(this._retryMs*2,120000);
+  },
+  async retry(){
+    clearTimeout(this._retryT);
+    if(!this.active||!this.core)return;
+    let ok=false;
+    try{const r=await this.core.connect();ok=!!r&&r.status!=='error';}catch(e){}
+    if(!ok){this.retrySoon();return;}
+    this._retryMs=5000;
     this.setStatus('synced');
     this.pullClaude();
   },
@@ -4509,12 +4542,14 @@ const Sync={
       self.core.push(Store.state).then(function(r){
         settled();
         const ok=!!r&&r.status==='pushed';
+        if(ok){clearTimeout(self._retryT);self._retryMs=5000;}
+        else if(!r||r.status==='error')self.retrySoon();
         self.setStatus(ok?'synced':'');
         if(ok&&sent.length)self.reportClaude(sent.map(id=>({id:id,status:'applied'})));
         // Lost to another device: Claude's changes rolled back with the rest
         // and are still pending, so pick them up again.
         else if(!ok&&self._unreported.size)self.pullClaudeSoon(3000);
-      },settled);
+      },function(){settled();self.setStatus('');self.retrySoon();});
     },500);
   },
 
@@ -4540,7 +4575,7 @@ const Sync={
     if(this._claudeBusy){this.pullClaudeSoon(3000);return;}
     this._claudeBusy=true;
     let done=true;
-    try{done=await this._pullClaude();}catch(e){console.warn('Claude inbox failed',e);}
+    try{done=await this._pullClaude();}catch(e){done=false;console.warn('Claude inbox failed',e);}
     this._claudeBusy=false;
     if(!done)this.pullClaudeSoon(10000);
   },
@@ -4802,6 +4837,7 @@ const Sync={
    from the console for diagnosing sync problems on a real device. It exposes
    nothing a script on this page couldn't already read from localStorage. */
 document.addEventListener('visibilitychange',function(){if(!document.hidden)Sync.pullClaude();});
+window.addEventListener('online',function(){Sync.retry();});
 window.Terrain={Store:Store,Sync:Sync,ui:ui,SyncCore:typeof SyncCore!=='undefined'?SyncCore:null};
 (async function(){await Store.load();ui.calWeek=weekSun(ui.calWeek);ui.reviewWeek=null;render();Sync.init();})();
 })();
