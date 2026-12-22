@@ -1020,6 +1020,7 @@ function upcoming(){
   const out=[],t=todayStr();
   if(enabled('todo'))S().todos.filter(x=>!x.done&&x.due).forEach(x=>out.push({when:x.due,label:x.text,kind:'Task',view:'todo'}));
   if(enabled('goals'))S().goals.filter(g=>g.target&&goalPct(g)<100).forEach(g=>out.push({when:g.target,label:g.title,kind:'Goal',view:'goals'}));
+  if(enabled('goals'))S().goals.forEach(g=>(g.steps||[]).filter(x=>x.due&&!x.done).forEach(x=>out.push({when:x.due,label:x.text,kind:g.title,view:'goals'})));
   if(enabled('projects'))S().projects.forEach(p=>(p.tasks||[]).filter(x=>x.due&&x.status!=='done').forEach(x=>out.push({when:x.due,label:x.text,kind:p.name,view:'projects'})));
   if(enabled('bills'))S().bills.forEach(b=>{const nd=billNext(b);if(nd&&diffDays(nd,t)<=14&&!(b.paidLog||[]).includes(nd))out.push({when:nd,label:b.name+' \u00b7 '+money(b.amt),kind:b.kind==='sub'?'Subscription':'Bill',view:'bills'});});
   if(enabled('bills'))inkBills().filter(b=>b.next>=t&&diffDays(b.next,t)<=14).forEach(b=>out.push({when:b.next,label:b.name+' \u00b7 '+money(b.left),kind:b.kind==='sub'?'Subscription':'Bill',view:'bills'}));
@@ -1626,6 +1627,7 @@ function dayEvents(date){
   const out=[];
   if(enabled('todo'))S().todos.forEach(t=>{if(t.due===date)out.push({src:'todo',id:t.id,text:t.text,done:!!t.done});});
   if(enabled('goals'))S().goals.forEach(g=>{if(g.target===date)out.push({src:'goal',id:g.id,text:g.title,done:goalPct(g)>=100});});
+  if(enabled('goals'))S().goals.forEach(g=>(g.steps||[]).forEach(s=>{if(s.due===date)out.push({src:'goal',id:s.id,text:s.text,done:!!s.done,sub:g.title});}));
   if(enabled('projects'))S().projects.forEach(p=>(p.tasks||[]).forEach(t=>{if(t.due===date)out.push({src:'project',id:t.id,text:t.text,done:t.status==='done',sub:p.name});}));
   if(enabled('workouts')){
     // Same rule as runs: a logged session takes over the row for a workout
@@ -2031,7 +2033,7 @@ function goalNextA(g){
   // the next action. Anything that surfaces next actions (Overview cards,
   // the Next actions tab via nextPool, TV mode) must derive it from here.
   const s=(g.steps||[]).find(x=>!x.done);
-  if(s)return{text:s.text};
+  if(s)return{text:s.text,due:s.due||null};
   const pool=openTasksOf((t,p)=>t.goalId===g.id||(p&&p.goalId===g.id));
   return pool.length?{text:pool[0].t.text,task:pool[0].t,proj:pool[0].proj}:null;
 }
@@ -2193,14 +2195,15 @@ function vNext(){
   let items=nextPool();
   if(f.area)items=items.filter(x=>x.area===f.area||(x.n.task&&x.n.task.area===f.area));
   if(f.est)items=items.filter(x=>x.n.task&&String(x.n.task.est)===f.est);
-  items.sort((a,b)=>((a.n.task&&a.n.task.due)||'9999')<((b.n.task&&b.n.task.due)||'9999')?-1:1);
+  const dueOf=x=>(x.n.task?x.n.task.due:x.n.due)||'9999';
+  items.sort((a,b)=>dueOf(a)<dueOf(b)?-1:dueOf(a)>dueOf(b)?1:0);
   const head='<div class="sect-head"><div class="lead"><h2>Next Actions</h2><p>One actionable step per active goal and project \u2014 the shortest honest answer to \u201cwhat should I work on?\u201d Filter by life area or the time you have.</p></div></div>';
   const sel=(k,list,label)=>'<select class="inp" data-change="nextf" data-k="'+k+'" style="flex:none;min-width:110px"><option value="">'+label+': any</option>'+list.map(o=>'<option value="'+o[0]+'"'+(f[k]===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>';
   const filters='<div class="card" style="margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
     sel('area',visAreas().map(a=>[a.id,a.name]),'Area')+sel('est',ESTS,'Time')+
     ((f.area||f.est)?'<button class="btn sm" data-act="nextf-clear">Clear</button>':'')+'</div>';
   const rows=items.length?items.map(x=>{
-    const t=x.n.task,rd=t&&t.due?relDue(t.due):null;
+    const t=x.n.task,rd=relDue(t?t.due:x.n.due);
     return '<div class="row" style="padding:10px 2px">'+
       (t?'<button class="chk" data-act="'+(x.n.proj?'na-ptask':'todo-toggle')+'" data-id="'+t.id+'"'+(x.n.proj?' data-proj="'+x.n.proj.id+'"':'')+'>'+svg(I.check)+'</button>':'<div style="width:8px;height:8px;border-radius:50%;background:var(--wheat);flex:none"></div>')+
       '<div class="txt"><div class="t" style="font-size:14px">'+esc(x.n.text)+'</div><div class="sub" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">'+x.src+': '+esc(x.name)+(x.n.manual?' \u00b7 manual':'')+(t?' '+metaChips(t):'')+'</div></div>'+
@@ -2211,6 +2214,11 @@ function vNext(){
   return head+filters+'<div class="card">'+rows+'</div>';
 }
 
+function stepDue(s){
+  const rd=relDue(s.due);if(!rd)return '';
+  const over=rd.cls==='over'&&!s.done;
+  return '<span class="tag" title="Due '+fmtDY(s.due)+'" style="color:'+(over?'var(--clay)':'var(--ink-soft)')+'">'+(s.done?fmtD(s.due):rd.cls==='far'&&s.due.slice(0,4)!==todayStr().slice(0,4)?fmtDY(s.due):rd.txt)+'</span>';
+}
 function vGoals(){
   const t=todayStr(),wk=weekSun(t);
   const w=S().settings.goalWeights;
@@ -2235,7 +2243,7 @@ function vGoals(){
     const vis=showDone?allSteps:allSteps.filter(s=>!s.done);
     const expanded=ui.goalOpen.has(g.id);
     const clip=expanded?vis:vis.slice(0,3);
-    const stepRow=s=>'<div class="row'+(s.done?' done':'')+'" data-drag-item data-id="'+s.id+'" style="padding:8px 2px"><span class="grip" data-grip aria-label="drag to reorder">'+svg(I.grip)+'</span><button class="chk round'+(s.done?' on':'')+'" data-act="step-toggle" data-goal="'+g.id+'" data-id="'+s.id+'">'+svg(I.check)+'</button><div class="txt"><div class="t" style="font-size:13.5px">'+esc(s.text)+'</div>'+(s.claude?'<div class="sub"><span class="metachip">From Claude</span></div>':'')+'</div><button class="icon-btn" data-act="step-edit" data-goal="'+g.id+'" data-id="'+s.id+'" aria-label="edit step">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="step-del" data-goal="'+g.id+'" data-id="'+s.id+'">'+svg(I.trash)+'</button></div>';
+    const stepRow=s=>'<div class="row'+(s.done?' done':'')+'" data-drag-item data-id="'+s.id+'" style="padding:8px 2px"><span class="grip" data-grip aria-label="drag to reorder">'+svg(I.grip)+'</span><button class="chk round'+(s.done?' on':'')+'" data-act="step-toggle" data-goal="'+g.id+'" data-id="'+s.id+'">'+svg(I.check)+'</button><div class="txt"><div class="t" style="font-size:13.5px">'+esc(s.text)+'</div>'+(s.claude?'<div class="sub"><span class="metachip">From Claude</span></div>':'')+'</div>'+stepDue(s)+'<button class="icon-btn" data-act="step-edit" data-goal="'+g.id+'" data-id="'+s.id+'" aria-label="edit step">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="step-del" data-goal="'+g.id+'" data-id="'+s.id+'">'+svg(I.trash)+'</button></div>';
     const steps=clip.length?'<div data-draglist data-goalid="'+g.id+'">'+clip.map(stepRow).join('')+'</div>':'';
     const moreN=vis.length-clip.length;
     const ctl=[];
@@ -2260,7 +2268,7 @@ function vGoals(){
       (projChips?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+projChips+'</div>':'')+
       (openT?'<div style="margin-top:8px"><span class="eyebrow" style="display:block;margin-bottom:2px">Open linked tasks</span>'+openT+'</div>':'')+
       '<div style="margin-top:8px">'+steps+'</div>'+stepCtl+
-      '<div class="addbar" style="margin-top:10px"><input class="inp" placeholder="Add a step\u2026" data-enter="step-add" data-goal="'+g.id+'"><button class="btn sm" data-act="step-add" data-goal="'+g.id+'">'+svg(I.plus)+'Step</button></div>'+
+      '<div class="addbar" style="margin-top:10px"><input class="inp" placeholder="Add a step\u2026" data-enter="step-add" data-goal="'+g.id+'"><input class="inp" type="date" data-role="sdue" data-goal="'+g.id+'" title="Due date (optional)" aria-label="Due date (optional)" style="flex:none"><button class="btn sm" data-act="step-add" data-goal="'+g.id+'">'+svg(I.plus)+'Step</button></div>'+
     '</div>';
   }).join('');
   return head+'<div data-draglist data-kind="goals">'+cards+'</div>';
@@ -4207,10 +4215,10 @@ const actions={
     {key:'why',label:'Why it matters',type:'textarea',value:g.why}
   ],onSave(v){if(!v.title)return;g.title=v.title;g.target=v.target||null;g.why=v.why;g.area=v.area||'';commit();}});},
   'goal-del'(el){const i=S().goals.findIndex(x=>x.id===el.dataset.id);if(i<0)return;const[rm]=S().goals.splice(i,1);commit();toast('Goal deleted',()=>{S().goals.splice(i,0,rm);commit();});},
-  'step-add'(el){const g=S().goals.find(x=>x.id===el.dataset.goal);if(!g)return;const inp=document.querySelector('[data-enter="step-add"][data-goal="'+el.dataset.goal+'"]');const t=inp?inp.value.trim():'';if(!t)return;g.steps.push({id:uid(),text:t,done:false});commit();},
+  'step-add'(el){const g=S().goals.find(x=>x.id===el.dataset.goal);if(!g)return;const inp=document.querySelector('[data-enter="step-add"][data-goal="'+el.dataset.goal+'"]');const t=inp?inp.value.trim():'';if(!t)return;const due=document.querySelector('[data-role="sdue"][data-goal="'+el.dataset.goal+'"]');(g.steps=g.steps||[]).push({id:uid(),text:t,done:false,due:due&&due.value?due.value:null});commit();},
   'step-toggle'(el){const g=S().goals.find(x=>x.id===el.dataset.goal);if(!g)return;const s=g.steps.find(x=>x.id===el.dataset.id);if(s){s.done=!s.done;if(s.done)s.completedAt=todayStr();else delete s.completedAt;commit();}},
   'step-del'(el){const g=S().goals.find(x=>x.id===el.dataset.goal);if(!g)return;g.steps=g.steps.filter(x=>x.id!==el.dataset.id);commit();},
-  'step-edit'(el){const g=S().goals.find(x=>x.id===el.dataset.goal);if(!g)return;const s=(g.steps||[]).find(x=>x.id===el.dataset.id);if(!s)return;openModal({title:'Edit step',ok:'Save',fields:[{key:'text',label:'Step',value:s.text}],onSave(v){if(!v.text)return;s.text=v.text;commit();}});},
+  'step-edit'(el){const g=S().goals.find(x=>x.id===el.dataset.goal);if(!g)return;const s=(g.steps||[]).find(x=>x.id===el.dataset.id);if(!s)return;openModal({title:'Edit step',ok:'Save',fields:[{key:'text',label:'Step',value:s.text},{key:'due',label:'Due date',type:'date',value:s.due||''}],onSave(v){if(!v.text)return;s.text=v.text;s.due=v.due||null;commit();}});},
   'goal-steps-more'(el){const id=el.dataset.id;if(ui.goalOpen.has(id))ui.goalOpen.delete(id);else ui.goalOpen.add(id);render();},
   'goal-steps-done'(el){const id=el.dataset.id;if(ui.goalShowDone.has(id))ui.goalShowDone.delete(id);else ui.goalShowDone.add(id);render();},
 

@@ -140,14 +140,26 @@ var OPS={
   },
   'goal.add':function(s,p,id,today){
     var title=str(p.title,MAX_TEXT)||reject('No title');
-    var steps=(Array.isArray(p.steps)?p.steps:[]).map(function(x){return str(x,MAX_TEXT);}).filter(Boolean);
+    var steps=(Array.isArray(p.steps)?p.steps:[]).map(function(x){
+      return x&&typeof x==='object'?{text:str(x.text,MAX_TEXT),due:date(x.due)}:{text:str(x,MAX_TEXT),due:null};
+    }).filter(function(x){return x.text;});
     s.goals.push({id:id,title:title,target:date(p.target),why:str(p.why,MAX_NOTE),area:area(s,p.area),created:today,
-      steps:steps.map(function(x,i){return {id:id+'_'+i,text:x,done:false,claude:true};})});
+      steps:steps.map(function(x,i){return {id:id+'_'+i,text:x.text,due:x.due,done:false,claude:true};})});
   },
+  /* Adds a step. With stepId it sets the due date of a step you have, under the
+     same rule as a to-do: only if the date is still the one Claude saw. */
   'goal.step':function(s,p,id){
     var g=byId(s.goals,p.goalId)||reject('That goal no longer exists');
+    if(p.stepId){
+      var st=byId(g.steps,p.stepId)||reject('That step no longer exists');
+      if(st.done)reject('That step is already done');
+      if(!has(p,'due')||!has(p,'expectDue'))reject('No date or expected date given');
+      if((st.due||null)!==(p.expectDue||null))reject('The due date was changed since');
+      st.due=date(p.due);
+      return;
+    }
     var text=str(p.text,MAX_TEXT)||reject('No text');
-    (g.steps=g.steps||[]).push({id:id,text:text,done:false,claude:true});
+    (g.steps=g.steps||[]).push({id:id,text:text,due:date(p.due),done:false,claude:true});
   },
   /* Fills the empty places in a day's Big 3. What you wrote yourself stays, and
      if they do not all fit none are added, so nothing is dropped silently. */
