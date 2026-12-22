@@ -23,7 +23,7 @@ async function photon(path: string, body?: unknown) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const out = await res.json().catch(() => ({}));
-  if (!res.ok || !out.succeed) throw new Error(`Photon ${res.status}`);
+  if (!res.ok || !out.succeed) throw new Error(`Photon ${res.status} ${out.code ?? ''} ${out.message ?? ''}`.slice(0, 200));
   return out.data;
 }
 
@@ -143,7 +143,8 @@ Deno.serve(async (req: Request) => {
     }
     if (!sameSecret(req.headers.get('x-texts-key') ?? '', key)) return say(403, 'Forbidden');
     if (path.endsWith('/send')) return await send(JSON.parse(raw).id, owner);
-    if (path.endsWith('/setup')) return await setup();
+    // Only the key's holder gets here, so it is safe to say what went wrong.
+    if (path.endsWith('/setup')) return await setup().catch(e => say(502, String(e?.message ?? e)));
     return say(404, 'Not found');
   } catch {
     return say(500, 'Something went wrong');
