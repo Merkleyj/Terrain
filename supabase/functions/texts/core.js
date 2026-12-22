@@ -1,18 +1,8 @@
-/* Terrain — text message rules. No network or database here, so the code the
+/* Terrain — phone message rules. No network or database here, so the code the
    function runs is the code the tests drive. */
 
 export const DAILY_LIMIT = 8;
-export const MAX_BODY = 480; // three text segments
-
-/* Twilio signs the full URL plus every form field, sorted by name, with the
-   account's auth token (HMAC-SHA1, base64). */
-export async function twilioSignature(token, url, params) {
-  const data = url + Object.keys(params).sort().map(k => k + params[k]).join('');
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', enc.encode(token), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(data));
-  return btoa(String.fromCharCode(...new Uint8Array(sig)));
-}
+export const MAX_BODY = 600;
 
 /* Compares every character, so timing does not reveal how much matched. */
 export function sameSecret(a, b) {
@@ -29,13 +19,57 @@ export function localTime(now, timeZone = 'America/Chicago') {
   return { day: `${p.year}-${p.month}-${p.day}`, hour: +p.hour };
 }
 
-/* Why a text must not go out, or '' if it may. A reply to something you just
-   sent is allowed at any hour; a nudge is not. */
-export function blocked({ body, kind, now, sentToday }) {
-  if (!body || !body.trim()) return 'Empty text';
-  if (body.length > MAX_BODY) return 'Text is too long';
-  if (sentToday >= DAILY_LIMIT) return 'Daily limit reached';
+/* Why a message must not go out, or '' if it may. An answer to something you
+   just sent is allowed at any hour and does not count as a nudge. */
+export function blocked({ body, kind, now, nudgesToday }) {
+  if (!body || !body.trim()) return 'Empty message';
+  if (body.length > MAX_BODY) return 'Message is too long';
+  if (kind === 'reply') return '';
+  if (nudgesToday >= DAILY_LIMIT) return 'Daily limit reached';
   const { hour } = localTime(now);
-  if (kind !== 'reply' && (hour < 8 || hour >= 22)) return 'Quiet hours';
-  return '';
+  return hour < 8 || hour >= 22 ? 'Quiet hours' : '';
+}
+
+/* A one-word yes to a habit question. Anything longer may hold more to log, so
+   it goes to Claude instead. */
+export function isYes(text) {
+  return /^(yes|yep|yeah|yup|y|done|did|did it|i did|yes i did)[.!]*$/i.test((text || '').trim());
+}
+
+/* The habit a bare yes is answering: the question must be the message just
+   before it, and recent. The day asked about travels with it, so an answer
+   after midnight still counts for the right day. */
+export function askedHabit(last, now) {
+  if (!last || last.direction !== 'out' || last.status !== 'sent' || !last.habit) return null;
+  if (now - new Date(last.sent_at) > 18 * 3600e3) return null;
+  return last.habit;
+}
+
+/* Photon signs "v0:<time>:<raw body>" (HMAC-SHA256) and refuses old copies. */
+export async function photonSigned(secret, headers, raw, now) {
+  const time = headers.get('x-spectrum-timestamp') ?? '';
+  if (!secret || !/^\d+$/.test(time) || Math.abs(now / 1000 - time) > 300) return false;
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(`v0:${time}:${raw}`)));
+  return sameSecret(headers.get('x-spectrum-signature') ?? '', 'v0=' + [...sig].map(b => b.toString(16).padStart(2, '0')).join(''));
+}
+
+/* Photon's "send a text" request in protobuf form: chat (1), text (2) and our
+   own message id (100). Each is a tag, a length, then the characters. */
+export function textRequest(chat, text, id) {
+  const varint = n => { const out = []; while (n > 127) { out.push(n & 127 | 128); n >>>= 7; } return [...out, n]; };
+  const field = (no, v) => { const b = new TextEncoder().encode(v); return [...varint(no << 3 | 2), ...varint(b.length), ...b]; };
+  return new Uint8Array([...field(1, chat), ...field(2, text), ...field(100, id)]);
+}
+
+/* The sent message's id: field 1 of the message, itself field 1 of the reply. */
+export function sentId(bytes) {
+  const first = b => {
+    if (b[0] !== 10) return new Uint8Array();
+    let i = 1, n = 0, shift = 0;
+    do { n |= (b[i] & 127) << shift; shift += 7; } while (b[i++] & 128);
+    return b.slice(i, i + n);
+  };
+  return new TextDecoder().decode(first(first(bytes)));
 }

@@ -1,15 +1,8 @@
-/* Terrain — text message tests. Run: node --test */
+/* Terrain — phone message tests. Run: node --test */
 import test from 'node:test';
 import assert from 'node:assert';
 import { createHmac } from 'node:crypto';
-import { blocked, localTime, sameSecret, twilioSignature, DAILY_LIMIT, MAX_BODY } from '../supabase/functions/texts/core.js';
-
-test('signs a request the way Twilio does', async () => {
-  const url = 'https://example.com/texts/inbound', params = { To: '+15550100', Body: 'héllo & yes', From: '+15550101' };
-  const expected = createHmac('sha1', 'token').update(url + 'Bodyhéllo & yesFrom+15550101To+15550100').digest('base64');
-  assert.strictEqual(await twilioSignature('token', url, params), expected);
-  assert.notStrictEqual(await twilioSignature('token', url, { ...params, Body: 'changed' }), expected);
-});
+import { askedHabit, blocked, isYes, localTime, photonSigned, sameSecret, DAILY_LIMIT, MAX_BODY } from '../supabase/functions/texts/core.js';
 
 test('a missing secret never matches', () => {
   assert.ok(sameSecret('abc', 'abc'));
@@ -21,13 +14,36 @@ test('uses Central time across midnight and daylight saving', () => {
   assert.deepStrictEqual(localTime(new Date('2026-07-01T05:10:00Z')), { day: '2026-07-01', hour: 0 });
 });
 
-test('holds nudges at night, over the limit, or malformed', () => {
+test('holds nudges at night or over the limit, but always lets an answer through', () => {
   const evening = new Date('2026-12-23T01:00:00Z'), night = new Date('2026-12-23T04:30:00Z');
-  const t = v => blocked({ body: 'Hi', kind: 'nudge', now: evening, sentToday: 0, ...v });
+  const t = v => blocked({ body: 'Hi', kind: 'nudge', now: evening, nudgesToday: 0, ...v });
   assert.strictEqual(t({}), '');
   assert.strictEqual(t({ now: night }), 'Quiet hours');
-  assert.strictEqual(t({ now: night, kind: 'reply' }), '');
-  assert.strictEqual(t({ sentToday: DAILY_LIMIT, kind: 'reply' }), 'Daily limit reached');
-  assert.strictEqual(t({ body: ' ' }), 'Empty text');
-  assert.strictEqual(t({ body: 'x'.repeat(MAX_BODY + 1) }), 'Text is too long');
+  assert.strictEqual(t({ nudgesToday: DAILY_LIMIT }), 'Daily limit reached');
+  assert.strictEqual(t({ now: night, nudgesToday: DAILY_LIMIT, kind: 'reply' }), '');
+  assert.strictEqual(t({ body: ' ', kind: 'reply' }), 'Empty message');
+  assert.strictEqual(t({ body: 'x'.repeat(MAX_BODY + 1) }), 'Message is too long');
+});
+
+test('only a bare yes to a recent habit question counts', () => {
+  for (const x of ['Yes', 'yep!', ' done. ', 'I did']) assert.ok(isYes(x), x);
+  for (const x of ['no', 'yes and I had tacos', 'did you?', '', undefined]) assert.ok(!isYes(x), x);
+  const now = new Date('2026-12-23T06:30:00Z');
+  const q = { direction: 'out', status: 'sent', sent_at: '2026-12-23T02:30:00Z', habit: { id: 'h1', date: '2026-12-22' } };
+  assert.deepStrictEqual(askedHabit(q, now), { id: 'h1', date: '2026-12-22' });
+  assert.strictEqual(askedHabit({ ...q, habit: null }, now), null);
+  assert.strictEqual(askedHabit({ ...q, direction: 'in' }, now), null);
+  assert.strictEqual(askedHabit({ ...q, status: 'failed' }, now), null);
+  assert.strictEqual(askedHabit({ ...q, sent_at: '2026-12-22T02:30:00Z' }, now), null);
+});
+
+test('accepts only a fresh, unaltered message signed by Photon', async () => {
+  const now = Date.parse('2026-12-23T01:00:00Z'), time = String(now / 1000), raw = '{"a":"é"}';
+  const sig = (t, body) => 'v0=' + createHmac('sha256', 's').update(`v0:${t}:${body}`).digest('hex');
+  const h = (t, s) => new Headers({ 'x-spectrum-timestamp': t, 'x-spectrum-signature': s });
+  assert.ok(await photonSigned('s', h(time, sig(time, raw)), raw, now));
+  assert.ok(!await photonSigned('s', h(time, sig(time, raw)), raw + ' ', now));
+  assert.ok(!await photonSigned('', h(time, sig(time, raw)), raw, now));
+  assert.ok(!await photonSigned('s', h(time, sig(time, raw)), raw, now + 301e3));
+  assert.ok(!await photonSigned('s', new Headers(), raw, now));
 });
