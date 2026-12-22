@@ -5,7 +5,7 @@
    - Other GETs (fonts, favicons, etc.): cache-first, then network, and cache
      the response for next time so the app looks right offline after first run.
    Bump CACHE when you change terrain.html so clients pick up the new version. */
-const CACHE = 'terrain-v86';
+const CACHE = 'terrain-v87';
 const APP_SHELL = 'terrain.html';
 const ASSETS = [
   APP_SHELL,
@@ -49,9 +49,6 @@ self.addEventListener('fetch', event => {
   if (/(^|\.)supabase\.co$/.test(url.hostname) ||
       url.hostname === 'api.terrain-life.com' ||
       /(^|\.)googleapis\.com$/.test(url.hostname)) return;
-
-  // The policy pages are not the app, so they must never replace its cached copy.
-  if (/^\/(privacy|terms)\.html$/.test(url.pathname)) return;
 
   // Navigations (opening/refreshing the app): try network, fall back to cache.
   if (req.mode === 'navigate') {
