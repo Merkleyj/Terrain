@@ -183,3 +183,25 @@ test('a push that loses to another device rolls the request back, and it applies
   const texts=JSON.parse(row.data).todos.map(t=>t.text);
   assert.ok(texts.includes('Typed on phone')&&texts.filter(x=>x==='From Claude').length===1,'both survive');
 });
+
+test('logs a meal and a run you described, on the day they happened',()=>{
+  const s=base();
+  const r=apply(s,[op('a','food.log',{date:DAY,name:' Chicken bowl ',meal:'dinner',cal:650,p:45,c:60,f:20,est:true}),
+    op('b','food.log',{date:DAY,name:'Apple',meal:'brunch',cal:95}),
+    op('c','run.log',{date:'2030-01-14',mi:3.1,sec:1710})],DAY);
+  assert.deepStrictEqual(r.applied,['a','b','c']);
+  assert.deepStrictEqual(s.macroLog[DAY],[
+    {id:'c_a',name:'Chicken bowl',meal:'dinner',cal:650,p:45,c:60,f:20,est:true},
+    {id:'c_b',name:'Apple',meal:'other',cal:95,p:0,c:0,f:0}]);
+  assert.deepStrictEqual(s.runs,[{id:'c_c',date:'2030-01-14',mi:3.1,sec:1710}]);
+});
+
+test('refuses meals and runs that are incomplete, impossible or in the future',()=>{
+  const s=base();
+  const r=apply(s,[op('a','food.log',{date:DAY,name:'Soup'}),op('b','food.log',{date:DAY,cal:100}),
+    op('c','food.log',{date:'2030-01-16',name:'Soup',cal:100}),op('d','food.log',{date:DAY,name:'Soup',cal:-5}),
+    op('e','food.log',{date:DAY,name:'Soup',cal:'100'}),op('f','run.log',{date:DAY,mi:3}),op('g','run.log',{date:DAY,mi:0,sec:60})],DAY);
+  assert.strictEqual(r.rejected.length,7);
+  assert.strictEqual(s.macroLog,undefined);
+  assert.strictEqual(s.runs,undefined);
+});

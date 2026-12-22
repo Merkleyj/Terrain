@@ -14,7 +14,7 @@
 
    Requests can add to-dos, goals and steps, attach results, and reschedule.
    They can also record what you told Claude in a check-in: your Big 3, a habit
-   you did, answers to the weekly review. Those only ever add to what is there.
+   you did, something you ate, a run, answers to the weekly review. Those only ever add to what is there.
    money.update carries a short summary from Black Ink. It replaces the summary
    before it, never anything you entered.
    Nothing here can delete anything, complete a to-do or undo a tick.
@@ -28,6 +28,7 @@
 var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5, MAX_ALERTS=5, MAX_ROWS=40, MAX_TREND=60;
 var PRIORITY=['high','med','low'], EST=['5','15','30','60','90'];
 var ACCOUNT=['checking','savings','cash'];
+var MEAL=['breakfast','lunch','dinner','snack','other'];
 var ROLE=['claude','prep','you'];
 var REVIEW=['worked','didnt','progress','wasted','stop','attention','remove','outcomes'];
 
@@ -56,6 +57,16 @@ function shift(day,n){ var d=new Date(day+'T00:00:00Z'); d.setUTCDate(d.getUTCDa
 function amount(v){
   if(typeof v!=='number'||!isFinite(v)||Math.abs(v)>1e9)reject('Not a valid amount');
   return Math.round(v*100)/100;
+}
+function within(v,max){
+  var n=amount(v);
+  if(n<0||n>max)reject('That number is out of range');
+  return n;
+}
+function pastDay(v,today){
+  var day=needDate(v);
+  if(day>today)reject('That day has not come yet');
+  return day;
 }
 function rows(v,fn){
   return v.slice(0,MAX_ROWS).map(function(x){
@@ -160,6 +171,24 @@ var OPS={
     if(day>today)reject('That day has not come yet');
     if(!s.habitLog)s.habitLog={};
     (s.habitLog[day]=s.habitLog[day]||{})[h.id]=true;
+  },
+  /* Something you said you ate. The numbers may be Claude's estimate, and est
+     keeps a record of that. The calories are required: a meal with none would
+     make the day look logged while its total stayed wrong. */
+  'food.log':function(s,p,id,today){
+    var name=str(p.name,120)||reject('No food named');
+    var day=pastDay(p.date,today);
+    if(!has(p,'cal'))reject('No calories given');
+    var f={id:id,name:name,meal:pick(p.meal,MEAL)||'other',cal:within(p.cal,5000),p:within(p.p||0,500),c:within(p.c||0,1000),f:within(p.f||0,500)};
+    if(p.est===true)f.est=true;
+    if(!s.macroLog)s.macroLog={};
+    (s.macroLog[day]=s.macroLog[day]||[]).push(f);
+  },
+  'run.log':function(s,p,id,today){
+    var day=pastDay(p.date,today);
+    var mi=within(p.mi,150),sec=Math.round(within(p.sec,172800));
+    if(!mi||!sec)reject('A run needs miles and a time');
+    (s.runs=s.runs||[]).push({id:id,date:day,mi:mi,sec:sec});
   },
   /* week is the first day of the week, the key the Review tab uses. */
   'review.add':function(s,p){
