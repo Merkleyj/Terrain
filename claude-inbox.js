@@ -15,7 +15,7 @@
    Requests can add to-dos, goals and steps, attach results to a to-do or a
    project task, reschedule either, and put a workout or run on the calendar.
    They can also record what you told Claude in a check-in: your Big 3, a habit
-   you did, something you ate, a run, answers to the weekly review. Those only ever add to what is there.
+   you did, something you ate, a run, a workout, answers to the weekly review. Those only ever add to what is there.
    money.update carries a short summary from Black Ink. It replaces the summary
    before it, never anything you entered.
    Nothing here can delete anything, complete a to-do or undo a tick.
@@ -199,6 +199,16 @@ var OPS={
     var mi=within(p.mi,150),sec=Math.round(within(p.sec,172800));
     if(!mi||!sec)reject('A run needs miles and a time');
     (s.runs=s.runs||[]).push({id:id,date:day,mi:mi,sec:sec});
+  },
+  /* A workout you said you did, logged as done with no sets. The app shows it
+     as Done and counts it as a session. */
+  'workout.log':function(s,p,id,today){
+    var day=pastDay(p.date,today);
+    if(!p.workoutId)reject('No workout given');
+    var w=linked(s.workouts,p.workoutId,'workout');
+    var list=s.workoutLog=s.workoutLog||[];
+    if(list.some(function(x){return x.date===day&&x.workoutId===w.id;}))reject('That is already logged');
+    list.push({id:id,date:day,workoutId:w.id,workoutName:w.name,sets:[]});
   },
   /* Puts one of your saved workouts, or a run, on the calendar. */
   'workout.plan':function(s,p,id,today){

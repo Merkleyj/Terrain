@@ -216,6 +216,16 @@ test('puts a saved workout and a run on the calendar, in the form the app uses',
     {id:'c_c',date:'2030-01-17',label:'Intervals',miles:0,kind:'easy'}]);
 });
 
+test('logs a workout as done without sets, once a day',()=>{
+  const s=base();s.workouts=[{id:'w1',name:'Pull',exercises:[]}];
+  const r=apply(s,[op('a','workout.log',{date:'2030-01-14',workoutId:'w1'}),op('b','workout.log',{date:DAY,workoutId:'w1'}),
+    op('c','workout.log',{date:DAY,workoutId:'w1'}),op('d','workout.log',{date:'2030-01-16',workoutId:'w1'}),
+    op('e','workout.log',{date:DAY,workoutId:'nope'}),op('f','workout.log',{date:DAY})],DAY);
+  assert.deepStrictEqual(r.applied,['a','b']);
+  assert.strictEqual(r.rejected.length,4);
+  assert.deepStrictEqual(s.workoutLog[0],{id:'c_a',date:'2030-01-14',workoutId:'w1',workoutName:'Pull',sets:[]});
+});
+
 test('refuses to plan twice, in the past, too far ahead, or a workout you do not have',()=>{
   const s=base();s.workouts=[{id:'w1',name:'Pull',exercises:[]}];
   s.workoutSched=[{id:'mine',date:DAY,workoutId:'w1'}];s.runPlan=[{id:'mine',date:DAY,label:'Run · 3 mi',miles:3,kind:'easy'}];
