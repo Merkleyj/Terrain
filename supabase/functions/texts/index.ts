@@ -2,6 +2,7 @@
 
    POST .../texts/send   {id}  from the database, signed with its own key
    POST .../texts/setup        same key; tells Photon where replies go
+   POST .../texts/wake   {text}  same key; starts the run that reads replies
    POST .../texts/inbound      from Photon, signed with the secret it issued
 
    PHOTON_PROJECT_ID and PHOTON_PROJECT_SECRET are function secrets. The keys
@@ -97,6 +98,23 @@ async function quickYes(text: string, last: any, owner: string) {
   return true;
 }
 
+/* Starts the Claude run that reads replies. */
+async function wake(text: string) {
+  try {
+    const res = await fetch(env('ROUTINE_URL'), {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + env('ROUTINE_TOKEN'), 'Content-Type': 'application/json',
+        'anthropic-version': '2023-06-01', 'anthropic-beta': 'experimental-cc-routine-2026-04-01',
+      },
+      body: JSON.stringify({ text }),
+    });
+    return { ok: res.ok, said: res.ok ? (await res.text()).slice(0, 1000) : String(res.status) };
+  } catch {
+    return { ok: false, said: 'no answer' };
+  }
+}
+
 async function inbound(event: any, owner: string) {
   const m = event.message;
   if (event.event !== 'messages' || m?.direction !== 'inbound' || event.space?.type !== 'dm') return say(200, 'Ignored');
@@ -119,15 +137,8 @@ async function inbound(event: any, owner: string) {
   if (await quickYes(text, last, owner).catch(() => false)) {
     await db.from('claude_texts').update({ status: 'handled' }).eq('id', data[0].id);
   } else if (env('ROUTINE_URL') && env('ROUTINE_TOKEN')) {
-    const problem = await fetch(env('ROUTINE_URL'), {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + env('ROUTINE_TOKEN'), 'Content-Type': 'application/json',
-        'anthropic-version': '2023-06-01', 'anthropic-beta': 'experimental-cc-routine-2026-04-01',
-      },
-      body: JSON.stringify({ text: 'New reply waiting in claude_texts.' }),
-    }).then(r => r.ok ? '' : `Claude was not woken: ${r.status}`, () => 'Claude was not woken');
-    if (problem) await db.from('claude_texts').update({ note: problem }).eq('id', data[0].id);
+    const woken = await wake('New reply waiting in claude_texts.');
+    if (!woken.ok) await db.from('claude_texts').update({ note: `Claude was not woken: ${woken.said}`.slice(0, 200) }).eq('id', data[0].id);
   }
   return say(200, 'OK');
 }
@@ -148,6 +159,10 @@ Deno.serve(async (req: Request) => {
     }
     if (!sameSecret(req.headers.get('x-texts-key') ?? '', key)) return say(403, 'Forbidden');
     if (path.endsWith('/send')) return await send(JSON.parse(raw).id, owner);
+    if (path.endsWith('/wake')) {
+      const woken = await wake(String(JSON.parse(raw).text ?? 'Check claude_texts for a waiting reply.').slice(0, 1000));
+      return say(woken.ok ? 200 : 502, woken.said);
+    }
     // Only the key's holder gets here, so it is safe to say what went wrong.
     if (path.endsWith('/setup')) return await setup().catch(e => say(502, String(e?.message ?? e)));
     return say(404, 'Not found');
