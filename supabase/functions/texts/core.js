@@ -56,11 +56,13 @@ export async function photonSigned(secret, headers, raw, now) {
 }
 
 /* Photon's "send a text" request in protobuf form: chat (1), text (2) and our
-   own message id (100). Each is a tag, a length, then the characters. */
+   own message id (100). Each is a tag, a length, then the characters. In front go
+   a 0 (not compressed) and the size as four bytes. */
 export function textRequest(chat, text, id) {
   const varint = n => { const out = []; while (n > 127) { out.push(n & 127 | 128); n >>>= 7; } return [...out, n]; };
   const field = (no, v) => { const b = new TextEncoder().encode(v); return [...varint(no << 3 | 2), ...varint(b.length), ...b]; };
-  return new Uint8Array([...field(1, chat), ...field(2, text), ...field(100, id)]);
+  const body = [...field(1, chat), ...field(2, text), ...field(100, id)], n = body.length;
+  return new Uint8Array([0, n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255, ...body]);
 }
 
 /* The sent message's id: field 1 of the message, itself field 1 of the reply. */
@@ -71,5 +73,5 @@ export function sentId(bytes) {
     do { n |= (b[i] & 127) << shift; shift += 7; } while (b[i++] & 128);
     return b.slice(i, i + n);
   };
-  return new TextDecoder().decode(first(first(bytes)));
+  return new TextDecoder().decode(first(first(bytes.slice(5))));
 }

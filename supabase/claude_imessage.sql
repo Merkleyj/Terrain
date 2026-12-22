@@ -1,5 +1,6 @@
--- Moves phone messages from Twilio to iMessage, through Photon. NOT applied to the live
--- project yet. Claude queues a message with:
+-- Moves phone messages from Twilio to iMessage, through Photon. Applied to the
+-- live project as migration "claude_imessage"; kept here as the record of it.
+-- Claude queues a message with:
 --   select claude.text_owner('...');
 --   select claude.text_owner('Did you read today?', 'nudge', '<habit id>', '<date>');
 -- A bare "yes" to a message sent with a habit logs that habit for that date.

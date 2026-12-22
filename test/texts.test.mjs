@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { createHmac } from 'node:crypto';
-import { askedHabit, blocked, isYes, localTime, photonSigned, sameSecret, DAILY_LIMIT, MAX_BODY } from '../supabase/functions/texts/core.js';
+import { askedHabit, blocked, isYes, localTime, photonSigned, sameSecret, sentId, textRequest, DAILY_LIMIT, MAX_BODY } from '../supabase/functions/texts/core.js';
 
 test('a missing secret never matches', () => {
   assert.ok(sameSecret('abc', 'abc'));
@@ -46,4 +46,17 @@ test('accepts only a fresh, unaltered message signed by Photon', async () => {
   assert.ok(!await photonSigned('', h(time, sig(time, raw)), raw, now));
   assert.ok(!await photonSigned('s', h(time, sig(time, raw)), raw, now + 301e3));
   assert.ok(!await photonSigned('s', new Headers(), raw, now));
+});
+
+test('writes a send request exactly as Photon\'s own library does', () => {
+  // The bytes after the five-byte header were captured from @photon-ai/advanced-imessage.
+  const text = 'é'.repeat(70);
+  const hex = Buffer.from(textRequest('any;-;+15550101', text, '2f1c')).toString('hex');
+  const body = '0a0f' + Buffer.from('any;-;+15550101').toString('hex') + '128c01' + 'c3a9'.repeat(70) + 'a20604' + '32663163';
+  assert.strictEqual(hex, '00' + (body.length / 2).toString(16).padStart(8, '0') + body);
+});
+
+test('reads the sent message id, or nothing if there is none', () => {
+  assert.strictEqual(sentId(Uint8Array.from([0, 0, 0, 0, 7, 10, 5, 10, 3, 97, 98, 99])), 'abc');
+  assert.strictEqual(sentId(Uint8Array.from([0, 0, 0, 0, 0])), '');
 });

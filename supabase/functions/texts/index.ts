@@ -10,8 +10,6 @@
    can be confirmed. ROUTINE_URL and ROUTINE_TOKEN are optional and wake Claude
    to read a reply. */
 import { createClient } from '@supabase/supabase-js';
-import grpc from '@grpc/grpc-js';
-import { Buffer } from 'node:buffer';
 import { askedHabit, blocked, isYes, localTime, photonSigned, sameSecret, sentId, textRequest } from './core.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
@@ -29,24 +27,23 @@ async function photon(path: string, body?: unknown) {
   return out.data;
 }
 
-/* Photon's own library does not load in this runtime, so this makes its one
-   call directly. The message id lets Photon recognise a repeat. */
-async function deliver(phone: string, text: string, id: string): Promise<string> {
+/* Photon's own library cannot connect from this runtime, so this makes its one
+   call directly. A refusal arrives in the headers; a sent message always has a
+   body, so an empty one counts as a failure too. */
+async function deliver(phone: string, text: string, id: string) {
   const auth = await photon('/imessage/tokens');
   if (auth.type !== 'shared') throw new Error('Expected a shared line');
-  const address = env('PHOTON_ADDRESS') || 'imessage.spectrum.photon.codes:443';
-  const client = new grpc.Client(address, address.startsWith('localhost:') ? grpc.credentials.createInsecure() : grpc.credentials.createSsl());
-  const meta = new grpc.Metadata();
-  meta.set('authorization', 'Bearer ' + auth.token);
-  try {
-    const reply = await new Promise<Buffer>((done, fail) => client.makeUnaryRequest(
-      '/photon.imessage.v1.MessageService/SendTextMessage', (x: Buffer) => x, (x: Buffer) => x,
-      Buffer.from(textRequest(`any;-;${phone}`, text, id)), meta, { deadline: Date.now() + 15000 },
-      (e, out) => e ? fail(new Error(`Photon ${e.code}: ${e.details}`)) : done(out ?? Buffer.alloc(0))));
-    return sentId(new Uint8Array(reply)) || id;
-  } finally {
-    client.close();
-  }
+  const res = await fetch('https://imessage.spectrum.photon.codes/photon.imessage.v1.MessageService/SendTextMessage', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/grpc', TE: 'trailers', Authorization: 'Bearer ' + auth.token },
+    body: textRequest(`any;-;${phone}`, text, id),
+    signal: AbortSignal.timeout(15000),
+  });
+  const out = new Uint8Array(await res.arrayBuffer());
+  const code = res.headers.get('grpc-status') ?? '0';
+  if (!res.ok || code !== '0') throw new Error(`Photon ${res.status}/${code}: ${decodeURIComponent(res.headers.get('grpc-message') ?? '')}`);
+  if (out.length <= 5) throw new Error('Photon did not confirm it');
+  return sentId(out) || id;
 }
 
 async function settings() {

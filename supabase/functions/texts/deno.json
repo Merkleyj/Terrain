@@ -1,6 +1,5 @@
 {
   "imports": {
-    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2",
-    "@grpc/grpc-js": "npm:@grpc/grpc-js@^1.12.6"
+    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2"
   }
 }
