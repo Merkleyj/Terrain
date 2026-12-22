@@ -745,7 +745,7 @@ function linkChip(url){
   const host=urlHost(url);if(!host)return'';
   return '<a class="linkchip" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer" title="'+esc(url)+'"><img src="https://www.google.com/s2/favicons?domain='+encodeURIComponent(host)+'&amp;sz=64" alt="" onerror="this.style.display=\'none\'">'+esc(host)+'</a>';
 }
-function money(n){n=+n||0;return(n<0?'-':'')+'$'+Math.abs(n).toLocaleString('en-US',{maximumFractionDigits:2});}
+function money(n){n=+n||0;return(n<0?'-':'')+'$'+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:Math.round(n*100)%100?2:0,maximumFractionDigits:2});}
 function moneyK(n){n=+n||0;const a=Math.abs(n);let s;if(a>=1e6)s=(a/1e6).toFixed(a>=1e7?0:1)+'M';else if(a>=1e4)s=Math.round(a/1e3)+'k';else if(a>=1e3)s=(a/1e3).toFixed(1)+'k';else s=String(Math.round(a));return(n<0?'-$':'$')+s;}
 
 /* ---------- icons ---------- */
@@ -1022,6 +1022,7 @@ function upcoming(){
   if(enabled('goals'))S().goals.filter(g=>g.target&&goalPct(g)<100).forEach(g=>out.push({when:g.target,label:g.title,kind:'Goal',view:'goals'}));
   if(enabled('projects'))S().projects.forEach(p=>(p.tasks||[]).filter(x=>x.due&&x.status!=='done').forEach(x=>out.push({when:x.due,label:x.text,kind:p.name,view:'projects'})));
   if(enabled('bills'))S().bills.forEach(b=>{const nd=billNext(b);if(nd&&diffDays(nd,t)<=14&&!(b.paidLog||[]).includes(nd))out.push({when:nd,label:b.name+' \u00b7 '+money(b.amt),kind:b.kind==='sub'?'Subscription':'Bill',view:'bills'});});
+  if(enabled('bills'))inkBills().filter(b=>b.next>=t&&diffDays(b.next,t)<=14).forEach(b=>out.push({when:b.next,label:b.name+' \u00b7 '+money(b.left),kind:b.kind==='sub'?'Subscription':'Bill',view:'bills'}));
   return out.sort((a,b)=>a.when<b.when?-1:1);
 }
 
@@ -1048,7 +1049,7 @@ const NAV=[
   {sec:'Finance'},
   {id:'networth',label:'Net Worth',icon:'networth'},
   {id:'savings',label:'Savings Goals',icon:'savings'},
-  {id:'bills',label:'Bills & Subs',icon:'bills',count:()=>{const t=todayStr();return S().bills.filter(b=>{const nd=billNext(b);return nd&&diffDays(nd,t)<=7&&!(b.paidLog||[]).includes(nd);}).length||null;}},
+  {id:'bills',label:'Bills & Subs',icon:'bills',count:()=>{const t=todayStr();return S().bills.filter(b=>{const nd=billNext(b);return nd&&diffDays(nd,t)<=7&&!(b.paidLog||[]).includes(nd);}).length+inkBills().filter(b=>diffDays(b.next,t)<=7).length||null;}},
   {sec:'Explore'},
   {id:'achievements',label:'Achievements',icon:'award',count:()=>null},
   {id:'bucket',label:'Bucket List',icon:'bucket',count:()=>S().bucket.filter(b=>!b.done).length},
@@ -1654,6 +1655,7 @@ function dayEvents(date){
     plans.slice(logged.length).forEach(p=>out.push({src:'run',id:p.id,text:p.label,done:false,del:'prun-del'}));
   }
   if(enabled('bills'))S().bills.forEach(b=>{if(billOccurs(b,date))out.push({src:'finance',id:b.id,text:b.name+' \u00b7 '+money(b.amt),done:(b.paidLog||[]).includes(date),view:'bills'});});
+  if(enabled('bills'))inkBills().forEach(b=>{if(b.next===date)out.push({src:'finance',id:b.id,text:b.name+' \u00b7 '+money(b.left),done:false,view:'bills'});});
   if(enabled('savings'))S().savings.forEach(g=>{if(g.targetDate===date){const sv=(g.contribs||[]).reduce((a,c)=>a+(+c.amt||0),0);out.push({src:'finance',id:g.id,text:'Savings goal: '+g.name,done:sv>=(+g.target||0),view:'savings'});}});
   // meetings[] holds meetings, plain events (kind:'event') and appointments
   // (kind:'appointment') — anything anchored to a time of day rather than a task.
@@ -2731,8 +2733,20 @@ function vRunning(){
 
 /* ---------- FINANCE HELPERS ---------- */
 const ASSET_CATS=[['cash','Cash'],['invest','Investments'],['property','Property'],['vehicle','Vehicles'],['other','Other']];
-function sumAssets(){return S().assets.reduce((a,x)=>a+(+x.value||0),0);}
-function sumDebts(){return S().debts.reduce((a,x)=>a+(+x.balance||0),0);}
+/* Black Ink rows sit beside your own entries: read-only, marked ink, and never
+   copied into your lists. money.update in claude-inbox.js keeps them current. */
+function inkRows(k){const m=S().money;return ((m&&m[k])||[]).map((x,i)=>Object.assign({},x,{id:'ink_'+k+i,ink:true}));}
+function allAssets(){return inkRows('accounts').map(x=>Object.assign(x,{cat:'cash'})).concat(S().assets);}
+function allDebts(){return inkRows('debts').concat(S().debts);}
+// A bill whose expected day went by without a charge drops off the lists after a few days.
+function inkBills(){const t=todayStr();return inkRows('bills').filter(b=>diffDays(t,b.next)<=5).sort((a,b)=>a.next<b.next?-1:1);}
+function inkNote(k){
+  const m=S().money;if(!m||!(m[k]||[]).length)return '';
+  const old=diffDays(todayStr(),m.asOf)>7;
+  return '<p class="faint" style="font-size:12.5px;margin:-6px 0 14px'+(old?';color:var(--clay)':'')+'">'+(old?'These Black Ink figures may be out of date. ':'')+'Includes your Black Ink figures as of '+fmtD(m.asOf)+'. Edit those in Black Ink.</p>';
+}
+function sumAssets(){return allAssets().reduce((a,x)=>a+(+x.value||0),0);}
+function sumDebts(){return allDebts().reduce((a,x)=>a+(+x.balance||0),0);}
 function savedOf(g){return(g.contribs||[]).reduce((a,c)=>a+(+c.amt||0),0);}
 function billOccurs(b,dateStr){
   const d=parseD(dateStr);
@@ -2744,7 +2758,7 @@ function billNext(b){let d=todayStr();for(let i=0;i<400;i++){if(billOccurs(b,d))
 function billNextAfter(b,from){let d=addDays(from,1);for(let i=0;i<400;i++){if(billOccurs(b,d))return d;d=addDays(d,1);}return null;}
 function billPaid(b){const nd=billNext(b);return !!(nd&&(b.paidLog||[]).includes(nd));}
 function simDebts(mode,extra){
-  const ds=S().debts.map(d=>({id:d.id,bal:+d.balance||0,rate:(+d.rate||0)/100/12,min:+d.min||0}));
+  const ds=allDebts().map(d=>({id:d.id,bal:+d.balance||0,rate:(+d.rate||0)/100/12,min:+d.min||0}));
   let months=0,interest=0;const payoff={};
   while(ds.some(d=>d.bal>0.005)&&months<600){
     months++;
@@ -2769,7 +2783,8 @@ function monthLabel(n){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()+n
 /* ---------- VIEW: NET WORTH ---------- */
 function vNetWorth(){
   const a=sumAssets(),d=sumDebts(),net=a-d;
-  const snaps=S().nwSnaps.slice().sort((x,y)=>x.date<y.date?-1:1);
+  // Your own snapshot wins over an automatic one from the same day.
+  const snaps=S().nwSnaps.concat(((S().money||{}).trend||[]).filter(x=>!S().nwSnaps.some(y=>y.date===x.date))).sort((x,y)=>x.date<y.date?-1:1);
   const base=snaps.slice().reverse().find(s=>s.date<todayStr());
   const delta=base?net-base.net:null;
   const head='<div class="sect-head"><div class="lead"><h2>Net Worth</h2><p>List what you own and what you owe. Take a snapshot whenever balances change and watch the trend \u2014 the one number that sums up all the others.</p></div>'+
@@ -2780,9 +2795,10 @@ function vNetWorth(){
     '<div class="metric"><span class="n" style="font-size:26px">'+money(Math.round(d))+'</span><span class="l">Debts</span></div>'+
     (delta!=null?'<span class="pill" style="color:'+(delta>=0?'var(--sage)':'var(--clay)')+';background:'+(delta>=0?'var(--sage-bg)':'var(--clay-bg)')+'">'+(delta>=0?'\u25b2 +':'\u25bc ')+money(Math.round(Math.abs(delta)))+' since '+fmtD(base.date)+'</span>':'')+'</div>';
   const catLabel=Object.fromEntries(ASSET_CATS);
-  const aRows=S().assets.length?S().assets.map(x=>'<div class="row" style="padding:9px 2px"><div class="txt"><div class="t" style="font-size:13.5px">'+esc(x.name)+'</div><div class="sub">'+(catLabel[x.cat]||'Other')+'</div></div><span class="mono" style="font-weight:600">'+money(+x.value||0)+'</span><button class="icon-btn" data-act="asset-edit" data-id="'+x.id+'">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="asset-del" data-id="'+x.id+'">'+svg(I.trash)+'</button></div>').join(''):emptyBox('Add accounts, property, vehicles\u2026','networth');
+  const own=(x,h)=>x.ink?'':h;
+  const as=allAssets(),aRows=as.length?as.map(x=>'<div class="row" style="padding:9px 2px"><div class="txt"><div class="t" style="font-size:13.5px">'+esc(x.name)+'</div><div class="sub">'+(x.ink?{checking:'Checking',savings:'Savings'}[x.type]||'Cash':catLabel[x.cat]||'Other')+'</div></div><span class="mono" style="font-weight:600">'+money(+x.value||0)+'</span>'+own(x,'<button class="icon-btn" data-act="asset-edit" data-id="'+x.id+'">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="asset-del" data-id="'+x.id+'">'+svg(I.trash)+'</button>')+'</div>').join(''):emptyBox('Add accounts, property, vehicles\u2026','networth');
   const aAdd='<div class="addbar" style="margin-top:12px"><input class="inp" id="as-name" placeholder="Asset \u2014 e.g. Checking" data-enter="asset-add"><select class="inp" id="as-cat">'+ASSET_CATS.map(c=>'<option value="'+c[0]+'">'+c[1]+'</option>').join('')+'</select><input class="inp" type="number" inputmode="decimal" id="as-val" placeholder="Value" style="flex:none;width:110px"><button class="btn sm" data-act="asset-add">'+svg(I.plus)+'</button></div>';
-  const dRows=S().debts.length?S().debts.map(x=>'<div class="row" style="padding:9px 2px"><div class="txt"><div class="t" style="font-size:13.5px">'+esc(x.name)+'</div><div class="sub">'+(+x.rate||0)+'% \u00b7 min '+money(+x.min||0)+'/mo</div></div><span class="mono" style="font-weight:600;color:var(--clay)">'+money(+x.balance||0)+'</span><button class="icon-btn" data-act="debt-edit" data-id="'+x.id+'">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="debt-del" data-id="'+x.id+'">'+svg(I.trash)+'</button></div>').join(''):emptyBox('Add loans, cards, balances owed\u2026','debts');
+  const dl=allDebts(),dRows=dl.length?dl.map(x=>'<div class="row" style="padding:9px 2px"><div class="txt"><div class="t" style="font-size:13.5px">'+esc(x.name)+'</div><div class="sub">'+(+x.rate||0)+'% \u00b7 min '+money(+x.min||0)+'/mo'+(x.original>0?' \u00b7 '+clamp(pct(x.original-x.balance,x.original),0,100)+'% paid':'')+'</div></div><span class="mono" style="font-weight:600;color:var(--clay)">'+money(+x.balance||0)+'</span>'+own(x,'<button class="icon-btn" data-act="debt-edit" data-id="'+x.id+'">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="debt-del" data-id="'+x.id+'">'+svg(I.trash)+'</button>')+'</div>').join(''):emptyBox('Add loans, cards, balances owed\u2026','debts');
   const dAdd='<div class="addbar" style="margin-top:12px"><input class="inp" id="dt-name" placeholder="Debt \u2014 e.g. Car loan" data-enter="debt-add"><input class="inp" type="number" inputmode="decimal" id="dt-bal" placeholder="Balance" style="flex:none;width:100px"><input class="inp" type="number" inputmode="decimal" id="dt-rate" placeholder="Rate %" step="0.1" style="flex:none;width:86px"><input class="inp" type="number" inputmode="decimal" id="dt-min" placeholder="Min/mo" style="flex:none;width:92px"><button class="btn sm" data-act="debt-add">'+svg(I.plus)+'</button></div>';
   // snapshot chart
   const last12=snaps.slice(-12);
@@ -2791,12 +2807,12 @@ function vNetWorth(){
     const maxA=Math.max(...last12.map(s=>Math.abs(s.net)),1);
     const bars=last12.map(s=>'<div class="wkcol" title="'+fmtD(s.date)+' \u00b7 '+money(Math.round(s.net))+'"><div class="wkbar" style="height:'+Math.max(4,Math.abs(s.net)/maxA*100)+'%'+(s.net<0?';background:var(--clay)':';background:var(--pine)')+'"></div></div>').join('');
     const lbls=last12.map(s=>{const p=parseD(s.date);return '<span>'+(p.getMonth()+1)+'/'+p.getDate()+'</span>';}).join('');
-    const list=snaps.slice(-6).reverse().map(s=>'<div class="row" style="padding:7px 2px"><div class="txt"><div class="t" style="font-size:13px">'+fmtDL(s.date)+'</div></div><span class="mono" style="font-size:12.5px;font-weight:600;color:'+(s.net<0?'var(--clay)':'var(--ink)')+'">'+money(Math.round(s.net))+'</span><button class="icon-btn del" data-act="nw-snap-del" data-id="'+s.id+'">'+svg(I.trash)+'</button></div>').join('');
+    const list=snaps.slice(-6).reverse().map(s=>'<div class="row" style="padding:7px 2px"><div class="txt"><div class="t" style="font-size:13px">'+fmtDL(s.date)+'</div></div><span class="mono" style="font-size:12.5px;font-weight:600;color:'+(s.net<0?'var(--clay)':'var(--ink)')+'">'+money(Math.round(s.net))+'</span>'+(s.id?'<button class="icon-btn del" data-act="nw-snap-del" data-id="'+s.id+'">'+svg(I.trash)+'</button>':'')+'</div>').join('');
     chart='<div class="card" style="margin-top:16px"><div class="card-h"><h3>Trend</h3><span class="spacer mono faint" style="font-size:12px">'+snaps.length+' snapshot'+(snaps.length>1?'s':'')+'</span></div><div class="wkchart">'+bars+'</div><div class="wklabels">'+lbls+'</div><div style="margin-top:12px;padding-top:8px;border-top:1px solid var(--line)">'+list+'</div></div>';
   }else{
     chart='<div class="card" style="margin-top:16px"><div class="card-h"><h3>Trend</h3></div><p class="faint" style="font-size:13px;margin:0">No snapshots yet. Add your assets and debts, then hit \u201cTake snapshot\u201d \u2014 do it monthly and the trend builds itself.</p></div>';
   }
-  return head+metrics+'<div class="grid g2">'+
+  return head+inkNote('accounts')+metrics+'<div class="grid g2">'+
     '<div class="card"><div class="card-h"><h3>Assets</h3><span class="spacer mono faint" style="font-size:12px">'+money(Math.round(a))+'</span></div>'+aRows+aAdd+'</div>'+
     '<div class="card"><div class="card-h"><h3>Debts</h3><span class="spacer mono faint" style="font-size:12px">'+money(Math.round(d))+'</span></div>'+dRows+dAdd+'</div>'+
   '</div>'+chart;
@@ -2844,7 +2860,9 @@ function vSavings(){
   const gs=S().savings,t=todayStr();
   const head='<div class="sect-head"><div class="lead"><h2>Savings Goals</h2><p>Targeted buckets \u2014 emergency fund, a truck, a down payment. Log contributions and watch each one fill. Target dates show on your calendar.</p></div>'+
     '<div class="actions"><button class="btn primary" data-act="sv-add">'+svg(I.plus)+'New goal</button></div></div>';
-  if(!gs.length)return head+'<div class="card">'+emptyBox('No savings goals yet. Create one and give it a target.','savings')+'</div>';
+  const ink=inkRows('accounts').filter(x=>x.type==='savings');
+  const inkCard=ink.length?inkNote('accounts')+'<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>Savings accounts</h3></div>'+ink.map(x=>'<div class="row" style="padding:9px 2px"><div class="txt"><div class="t" style="font-size:13.5px">'+esc(x.name)+'</div></div><span class="mono" style="font-weight:600">'+money(x.value)+'</span></div>').join('')+'</div>':'';
+  if(!gs.length)return head+inkCard+'<div class="card">'+emptyBox('No savings goals yet. Create one and give it a target.','savings')+'</div>';
   const cards=gs.map(g=>{
     const sv=savedOf(g),tg=+g.target||0,p=pct(sv,tg),donep=sv>=tg&&tg>0;
     let pace='';
@@ -2861,7 +2879,7 @@ function vSavings(){
       '<div class="addbar" style="margin-top:10px"><input class="inp" type="number" inputmode="decimal" id="sg-'+g.id+'" placeholder="Add contribution \u2014 $" data-enter="sv-contrib" data-id="'+g.id+'" style="max-width:220px"><button class="btn sm" data-act="sv-contrib" data-id="'+g.id+'">'+svg(I.plus)+'Contribute</button></div>'+
     '</div>';
   }).join('');
-  return head+cards;
+  return head+inkCard+cards;
 }
 function openSavingsView(id){
   const g=S().savings.find(x=>x.id===id);if(!g)return;
@@ -2872,7 +2890,8 @@ function openSavingsView(id){
 
 /* ---------- VIEW: BILLS ---------- */
 function vBills(){
-  const bs=S().bills,t=todayStr();
+  const ink=inkBills().map(b=>Object.assign(b,{freq:'monthly'}));
+  const bs=S().bills.concat(ink),t=todayStr();
   const bMo=bs.filter(b=>b.kind!=='sub').reduce((a,b)=>a+(b.freq==='yearly'?(+b.amt||0)/12:(+b.amt||0)),0);
   const bYr=bs.filter(b=>b.kind!=='sub').reduce((a,b)=>a+(b.freq==='yearly'?(+b.amt||0):(+b.amt||0)*12),0);
   const sMo=bs.filter(b=>b.kind==='sub').reduce((a,b)=>a+(b.freq==='yearly'?(+b.amt||0)/12:(+b.amt||0)),0);
@@ -2883,28 +2902,32 @@ function vBills(){
     '<div class="metric"><span class="n">'+money(Math.round(bMo+sMo))+'</span><span class="l">Per month</span></div>'+
     '<div class="metric"><span class="n" style="font-size:26px">'+money(Math.round(bYr+sYr))+'</span><span class="l">Per year</span></div>'+
     '<div class="metric"><span class="n" style="font-size:26px">'+money(Math.round(sYr))+'</span><span class="l">Subs / year</span></div></div>';
-  if(!bs.length)return head+metrics+'<div class="card">'+emptyBox('Add rent, insurance, streaming\u2026 anything on repeat.','bills')+'</div>';
+  if(!bs.length)return head+inkNote('bills')+metrics+'<div class="card">'+emptyBox('Add rent, insurance, streaming\u2026 anything on repeat.','bills')+'</div>';
+  const dot='<div style="width:9px;height:9px;border-radius:50%;background:var(--pine);flex:none"></div>';
   const mkRow=(b,withChk)=>{
+    if(b.ink)return '<div class="row" style="padding:12px 2px">'+dot+
+      '<div class="txt"><div class="t" style="font-size:15.5px;font-weight:600">'+esc(b.name)+'</div><div class="sub" style="font-size:12.5px;margin-top:2px">'+(b.next<t?'Expected '+fmtD(b.next)+', not seen yet':'Expected '+fmtD(b.next))+(b.left<b.amt?' \u00b7 '+money(b.left)+' left':'')+'</div></div>'+
+      '<span class="mono" style="font-weight:600;font-size:14.5px">'+money(b.amt)+'<span class="faint" style="font-weight:500;font-size:11px">/mo</span></span></div>';
     const nd=billNext(b);
     const paid=!!(nd&&(b.paidLog||[]).includes(nd));
     const after=paid&&nd?billNextAfter(b,nd):null;
     const showD=paid?after:nd;
     const rd=showD?relDue(showD):null;
     return '<div class="row" style="padding:12px 2px">'+
-      (withChk?'<button class="chk'+(paid?' on':'')+'" data-act="bill-paid" data-id="'+b.id+'" aria-label="mark paid">'+svg(I.check)+'</button>':'<div style="width:9px;height:9px;border-radius:50%;background:var(--pine);flex:none"></div>')+
+      (withChk?'<button class="chk'+(paid?' on':'')+'" data-act="bill-paid" data-id="'+b.id+'" aria-label="mark paid">'+svg(I.check)+'</button>':dot)+
       '<div class="txt"><div class="t" style="font-size:15.5px;font-weight:600">'+esc(b.name)+'</div><div class="sub" style="font-size:12.5px;margin-top:2px">'+(b.freq==='yearly'?'Yearly':'Monthly')+(showD?' \u00b7 '+(paid?'paid \u2014 next '+fmtD(showD):'next '+(rd?rd.txt:fmtD(showD))):'')+'</div></div>'+
       (paid?pill('Paid','var(--sage)','var(--sage-bg)'):'')+
       '<span class="mono" style="font-weight:600;font-size:14.5px">'+money(+b.amt||0)+'<span class="faint" style="font-weight:500;font-size:11px">'+(b.freq==='yearly'?'/yr':'/mo')+'</span></span>'+
       '<button class="icon-btn" data-act="bill-edit" data-id="'+b.id+'">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="bill-del" data-id="'+b.id+'">'+svg(I.trash)+'</button></div>';
   };
-  const sortND=arr=>arr.map(b=>({b,nd:billNext(b)})).sort((a,b)=>(a.nd||'9999')<(b.nd||'9999')?-1:1).map(x=>x.b);
+  const sortND=arr=>arr.map(b=>({b,nd:b.ink?b.next:billNext(b)})).sort((a,b)=>(a.nd||'9999')<(b.nd||'9999')?-1:1).map(x=>x.b);
   const billsL=sortND(bs.filter(b=>b.kind!=='sub'));
   const subsL=sortND(bs.filter(b=>b.kind==='sub'));
   const billCard='<div class="card"><div class="card-h"><h3>Bills</h3><span class="spacer mono faint" style="font-size:12px">'+money(Math.round(bMo))+'/mo \u00b7 '+money(Math.round(bYr))+'/yr</span></div>'+
     (billsL.length?billsL.map(b=>mkRow(b,true)).join(''):'<p class="faint" style="font-size:13px;margin:2px 0">No bills yet \u2014 rent, insurance, utilities\u2026</p>')+'</div>';
   const subCard='<div class="card"><div class="card-h"><h3>Subscriptions</h3><span class="spacer mono faint" style="font-size:12px">'+money(Math.round(sMo))+'/mo \u00b7 '+money(Math.round(sYr))+'/yr</span></div>'+
     (subsL.length?subsL.map(b=>mkRow(b,false)).join(''):'<p class="faint" style="font-size:13px;margin:2px 0">No subscriptions yet \u2014 streaming, software, memberships\u2026</p>')+'</div>';
-  return head+metrics+'<div class="grid g2">'+billCard+subCard+'</div>';
+  return head+inkNote('bills')+metrics+'<div class="grid g2">'+billCard+subCard+'</div>';
 }
 
 /* ---------- VIEW: DEBT PAYOFF ---------- */

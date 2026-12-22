@@ -25,8 +25,9 @@
 })(typeof self!=='undefined'?self:this,function(){
 'use strict';
 
-var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5, MAX_ALERTS=5;
+var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5, MAX_ALERTS=5, MAX_ROWS=40, MAX_TREND=60;
 var PRIORITY=['high','med','low'], EST=['5','15','30','60','90'];
+var ACCOUNT=['checking','savings','cash'];
 var ROLE=['claude','prep','you'];
 var REVIEW=['worked','didnt','progress','wasted','stop','attention','remove','outcomes'];
 
@@ -52,6 +53,18 @@ function links(v){
 }
 function needDate(v){ return date(v)||reject('No date given'); }
 function shift(day,n){ var d=new Date(day+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
+function amount(v){
+  if(typeof v!=='number'||!isFinite(v)||Math.abs(v)>1e9)reject('Not a valid amount');
+  return Math.round(v*100)/100;
+}
+function rows(v,fn){
+  return v.slice(0,MAX_ROWS).map(function(x){
+    x=x||{};
+    return Object.assign({name:str(x.name,80)||reject('A row has no name')},fn(x));
+  });
+}
+function total(list,k){ return (list||[]).reduce(function(a,x){return a+(+x[k]||0);},0); }
+function weekOf(day){ return shift(day,-new Date(day+'T00:00:00Z').getUTCDay()); }
 function same(a,b){ return String(a).trim().toLowerCase()===String(b).trim().toLowerCase(); }
 function linked(list,id,what){
   if(!id)return null;
@@ -161,7 +174,10 @@ var OPS={
     });
   },
   /* A dated summary: one line per goal it has figures for, and what to watch.
-     Shown beside a goal; it never changes the goal's steps or its progress. */
+     Shown beside a goal; it never changes the goal's steps or its progress.
+     It can also carry balances, debts and bills for the Finance tabs. Those are
+     kept apart from the assets, debts and bills you entered, and each is left
+     as it was when a summary does not mention it. */
   'money.update':function(s,p,id,today){
     var asOf=needDate(p.asOf);
     if(asOf>today)reject('That day has not come yet');
@@ -174,7 +190,24 @@ var OPS={
       x=x||{};
       return {text:str(x.text,MAX_TEXT),due:date(x.due)};
     }).filter(function(x){return x.text;}).slice(0,MAX_ALERTS);
-    s.money={asOf:asOf,goals:goals,alerts:alerts};
+    var was=s.money||{},m={asOf:asOf,goals:goals,alerts:alerts};
+    ['accounts','debts','bills','trend'].forEach(function(k){if(was[k])m[k]=was[k];});
+    if(Array.isArray(p.accounts))m.accounts=rows(p.accounts,function(x){
+      return {type:pick(x.type,ACCOUNT)||'cash',value:amount(x.value)};
+    });
+    if(Array.isArray(p.debts))m.debts=rows(p.debts,function(x){
+      return {balance:amount(x.balance),rate:amount(x.rate||0),min:amount(x.min||0),original:amount(x.original||0)};
+    });
+    if(Array.isArray(p.bills))m.bills=rows(p.bills,function(x){
+      return {kind:x.kind==='sub'?'sub':'bill',amt:amount(x.amt),left:amount(x.left==null?x.amt:x.left),next:needDate(x.next)};
+    });
+    // One point a week for the net worth chart, counting what you entered too.
+    if(Array.isArray(p.accounts)&&Array.isArray(p.debts)){
+      var net=total(m.accounts,'value')+total(s.assets,'value')-total(m.debts,'balance')-total(s.debts,'balance');
+      m.trend=(m.trend||[]).filter(function(x){return weekOf(x.date)!==weekOf(asOf);})
+        .concat({date:asOf,net:Math.round(net*100)/100}).slice(-MAX_TREND);
+    }
+    s.money=m;
   }
 };
 

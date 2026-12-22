@@ -141,6 +141,24 @@ test('a money summary replaces the last one and touches nothing else',()=>{
   delete s.money;assert.strictEqual(JSON.stringify({...s,claudeOps:0}),before);
 });
 
+test('Finance figures stay apart from yours, carry forward, and keep one point a week',()=>{
+  const s=base();s.assets=[{id:'x',name:'Truck',value:1000}];s.debts=[];s.bills=[];
+  const full={asOf:'2030-01-13',accounts:[{name:'Main',type:'checking',value:200.004}],debts:[{name:'Loan',balance:500,rate:2,min:10,original:1000}],
+    bills:[{name:'Loan',amt:10,left:4,next:'2030-01-20'},{name:'Music',kind:'sub',amt:9,next:'2030-01-18'}]};
+  apply(s,[op('a','money.update',full)],DAY);
+  assert.deepStrictEqual(s.money.accounts,[{name:'Main',type:'checking',value:200}]);
+  assert.deepStrictEqual(s.money.bills.map(b=>[b.kind,b.left]),[['bill',4],['sub',9]]);
+  assert.deepStrictEqual(s.money.trend,[{date:'2030-01-13',net:700}]);
+  apply(s,[op('b','money.update',{asOf:'2030-01-14',alerts:[]}),op('c','money.update',{...full,asOf:DAY,debts:[]})],DAY);
+  assert.strictEqual(s.money.bills.length,2);
+  assert.deepStrictEqual(s.money.trend,[{date:DAY,net:1200}]);
+  assert.deepStrictEqual([s.assets.length,s.debts.length,s.bills.length],[1,0,0]);
+  const before=JSON.stringify(s.money);
+  const r=apply(s,[op('d','money.update',{asOf:DAY,accounts:[{name:'x',value:'12'}]}),op('e','money.update',{asOf:DAY,debts:[{balance:1}]}),op('f','money.update',{asOf:DAY,bills:[{name:'x',amt:1}]})],DAY);
+  assert.strictEqual(r.rejected.length,3);
+  assert.strictEqual(JSON.stringify(s.money),before);
+});
+
 /* The property the ledger exists for, driven through the real sync core. */
 test('a push that loses to another device rolls the request back, and it applies cleanly after',async()=>{
   const start=base();
