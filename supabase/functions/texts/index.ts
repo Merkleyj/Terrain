@@ -119,11 +119,15 @@ async function inbound(event: any, owner: string) {
   if (await quickYes(text, last, owner).catch(() => false)) {
     await db.from('claude_texts').update({ status: 'handled' }).eq('id', data[0].id);
   } else if (env('ROUTINE_URL') && env('ROUTINE_TOKEN')) {
-    await fetch(env('ROUTINE_URL'), {
+    const problem = await fetch(env('ROUTINE_URL'), {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + env('ROUTINE_TOKEN'), 'anthropic-version': '2026-10-21', 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: 'Bearer ' + env('ROUTINE_TOKEN'), 'Content-Type': 'application/json',
+        'anthropic-version': '2023-06-01', 'anthropic-beta': 'experimental-cc-routine-2026-04-01',
+      },
       body: JSON.stringify({ text: 'New reply waiting in claude_texts.' }),
-    }).catch(() => {});
+    }).then(r => r.ok ? '' : `Claude was not woken: ${r.status}`, () => 'Claude was not woken');
+    if (problem) await db.from('claude_texts').update({ note: problem }).eq('id', data[0].id);
   }
   return say(200, 'OK');
 }
