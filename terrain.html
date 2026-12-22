@@ -4655,6 +4655,8 @@ const Sync={
     const uid=this.uid,core=this.core;
     const ready=async()=>this.claudeQuiet()&&!(await core.isDirty());
     if(!(await ready()))return false;
+    // An outdated page would turn down requests it doesn't know, so it updates first.
+    if(!(await Updater.current())||!(await ready()))return false;
     const devKey=Store.key+':claude-device';
     const saved=await window.storage.get(devKey).catch(()=>null);
     let dev=saved&&saved.value;
@@ -4903,34 +4905,90 @@ const Sync={
     if(foot)foot.innerHTML=sbFootInner();
   }
 };
+/* ---------- keeping a page that is left open up to date ----------
+   The service worker fetches a new version in the background. The page then
+   has to reload to run it, and it only does so when nothing would be lost:
+   every edit saved and synced, nothing half typed, no timer or session going. */
+const Updater={
+  reg:null,due:false,_last:0,_touch:0,_t:null,_view:'terrain:view-after-update',
+  start(){
+    const self=this,sw=navigator.serviceWorker;
+    this.ready=new Promise(function(done){
+      if(!sw){done();return;}
+      setTimeout(done,5000);
+      const had=!!sw.controller;
+      sw.addEventListener('controllerchange',function(){
+        if(!had&&!self.due&&!self._seen){self._seen=true;return;} // first visit: already current
+        self.due=true;self.tryReload();
+      });
+      const go=function(){
+        sw.register('sw.js').then(function(reg){self.reg=reg;self.check(0).then(done,done);},
+          function(err){console.warn('Service worker registration failed:',err);done();});
+      };
+      if(document.readyState==='complete')go();else window.addEventListener('load',go);
+    });
+    ['pointerdown','keydown','input'].forEach(function(e){document.addEventListener(e,function(){self._touch=Date.now();},true);});
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)self.check(0);if(self.due)self.tryReload();});
+    setInterval(function(){self.check(0);},30*60*1000);
+  },
+  // Looks for a new version, at most once per `gap` ms. Never throws.
+  async check(gap){
+    if(!this.reg||Date.now()-this._last<gap)return;
+    this._last=Date.now();
+    try{await Promise.race([this.reg.update(),new Promise(function(r){setTimeout(r,5000);})]);}catch(e){}
+  },
+  async current(){
+    await this.ready;
+    await this.check(10000);
+    return !this.due&&!(this.reg&&(this.reg.installing||this.reg.waiting));
+  },
+  // True when a box holds something typed that has not been added yet.
+  halfTyped(){
+    return Array.from(document.querySelectorAll('input,textarea')).some(function(x){
+      if(/^(checkbox|radio|button|submit|file|range)$/.test(x.type))return false;
+      if(!x.offsetParent&&x.closest('#sync-overlay:not(.show)'))return false; // sign-in form, already used
+      return x.value!==x.defaultValue;
+    });
+  },
+  async safe(){
+    if(Store.pending||Sync._pushing||dragCtx||$('#modal-root').innerHTML)return false;
+    if(ui.session||ui.focus||ui.skTimer||ui.tv||ui.planPreview||ui.qaOpen||ui.rvEdit)return false;
+    const a=document.activeElement;
+    if(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))return false;
+    if(!document.hidden&&Date.now()-this._touch<10000)return false;
+    if(this.halfTyped())return false;
+    return !(Sync.active&&Sync.core&&await Sync.core.isDirty());
+  },
+  async tryReload(){
+    const self=this;
+    clearTimeout(this._t);
+    if(await this.safe()&&!Store.pending){
+      try{sessionStorage.setItem(this._view,JSON.stringify({view:ui.view,y:window.scrollY}));}catch(e){}
+      location.reload();return;
+    }
+    this._t=setTimeout(function(){self.tryReload();},3000);
+  },
+  // After an update, open on the tab you were on.
+  restore(){
+    try{
+      const v=JSON.parse(sessionStorage.getItem(this._view)||'null');
+      sessionStorage.removeItem(this._view);
+      if(v&&NAV.some(function(n){return n.id===v.view;})&&enabled(v.view)){
+        ui.view=v.view;setTimeout(function(){window.scrollTo(0,+v.y||0);},0);
+      }
+    }catch(e){}
+  }
+};
 /* ---------- boot ---------- */
 /* Debug handle. The app lives in a closure; this makes its state reachable
    from the console for diagnosing sync problems on a real device. It exposes
    nothing a script on this page couldn't already read from localStorage. */
 document.addEventListener('visibilitychange',function(){if(!document.hidden)Sync.pullClaude();});
 window.addEventListener('online',function(){Sync.retry();});
-window.Terrain={Store:Store,Sync:Sync,ui:ui,SyncCore:typeof SyncCore!=='undefined'?SyncCore:null};
-(async function(){await Store.load();ui.calWeek=weekSun(ui.calWeek);ui.reviewWeek=null;render();Sync.init();})();
+window.Terrain={Store:Store,Sync:Sync,ui:ui,Updater:Updater,SyncCore:typeof SyncCore!=='undefined'?SyncCore:null};
+Updater.start();
+(async function(){await Store.load();ui.calWeek=weekSun(ui.calWeek);ui.reviewWeek=null;Updater.restore();render();Sync.init();})();
 })();
-</script>
-<!-- PWA: register the service worker for offline use -->
-<script>
-if('serviceWorker' in navigator){
-  // When a new version takes over, reload once so the app never runs stale code.
-  var __reloading=false;
-  navigator.serviceWorker.addEventListener('controllerchange',function(){
-    if(__reloading)return;__reloading=true;window.location.reload();
-  });
-  window.addEventListener('load',function(){
-    navigator.serviceWorker.register('sw.js').then(function(reg){
-      // Check for a newer version on load and whenever the app regains focus.
-      try{reg.update();}catch(e){}
-      document.addEventListener('visibilitychange',function(){if(!document.hidden){try{reg.update();}catch(e){}}});
-    }).catch(function(err){
-      console.warn('Service worker registration failed:',err);
-    });
-  });
-}
 </script>
 <!-- PWA: "Install app" button (Add to Home Screen) -->
 <style>

@@ -5,7 +5,7 @@
    - Other GETs (fonts, favicons, etc.): cache-first, then network, and cache
      the response for next time so the app looks right offline after first run.
    Bump CACHE when you change terrain.html so clients pick up the new version. */
-const CACHE = 'terrain-v91';
+const CACHE = 'terrain-v92';
 const APP_SHELL = 'terrain.html';
 const ASSETS = [
   APP_SHELL,
@@ -25,7 +25,8 @@ self.addEventListener('install', event => {
     // never precaches a stale page. add()/default fetch can return an old copy
     // from the browser cache (a common cause of PWAs not updating on iOS).
     await Promise.allSettled(ASSETS.map(async a => {
-      try { const res = await fetch(a, { cache: 'reload' }); if (res && (res.ok || res.type === 'opaque')) await cache.put(a, res); } catch (e) {}
+      // The version in the address also gets past copies held by the web host.
+      try { const res = await fetch(a + '?v=' + CACHE, { cache: 'reload' }); if (res && (res.ok || res.type === 'opaque')) await cache.put(a, res); } catch (e) {}
     }));
     self.skipWaiting();
   })());
