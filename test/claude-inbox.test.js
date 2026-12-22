@@ -97,6 +97,37 @@ test('applies in queue order and caps the ledger',()=>{
   assert.strictEqual(appliedIds(s).length,MAX_LEDGER);
 });
 
+test('Big 3: fills empty places, keeps yours, skips repeats, never overfills',()=>{
+  const s=base();s.big3={'2030-01-16':{items:[{id:'x',text:'Mine',done:true}],next:'Start here'}};
+  let r=apply(s,[op('a','big3.add',{date:'2030-01-16',items:['mine ','Run','Call bank']})],DAY);
+  assert.deepStrictEqual(r.applied,['a']);
+  assert.deepStrictEqual(s.big3['2030-01-16'].items.map(i=>[i.text,i.done]),[['Mine',true],['Run',false],['Call bank',false]]);
+  assert.strictEqual(s.big3['2030-01-16'].next,'Start here');
+  const before=JSON.stringify(s.big3);
+  r=apply(s,[op('b','big3.add',{date:'2030-01-16',items:['Fourth']}),op('c','big3.add',{date:'2030-01-14',items:['Late']}),
+    op('d','big3.add',{date:'2030-01-17',items:['1','2','3','4']}),op('e','big3.add',{date:'2030-02-17',items:['Far']}),
+    op('f','big3.add',{items:['No date']})],DAY);
+  assert.strictEqual(r.rejected.length,5);
+  assert.strictEqual(JSON.stringify(s.big3),before,'a refusal leaves no empty day behind');
+});
+
+test('Big 3 and habits can be ticked for today or earlier, and never unticked',()=>{
+  const s=base();s.habits=[{id:'h1',name:'Read'}];s.habitLog={};s.big3={[DAY]:{items:[{id:'x',text:'Run',done:false}],next:''}};
+  const r=apply(s,[op('a','big3.done',{date:DAY,text:'run'}),op('b','habit.log',{habitId:'h1',date:DAY}),op('c','habit.log',{habitId:'h1',date:'2030-01-14',done:false}),
+    op('d','habit.log',{habitId:'h1',date:'2030-01-16'}),op('e','habit.log',{habitId:'gone',date:DAY}),op('f','big3.done',{date:DAY,text:'Swim'})],DAY);
+  assert.deepStrictEqual(r.applied,['a','b','c']);
+  assert.strictEqual(r.rejected.length,3);
+  assert.strictEqual(s.big3[DAY].items[0].done,true);
+  assert.deepStrictEqual(s.habitLog,{[DAY]:{h1:true},'2030-01-14':{h1:true}});
+});
+
+test('review answers add to what you wrote and ignore unknown fields',()=>{
+  const s=base();s.reviews={'2030-01-13':{worked:'My words'}};
+  apply(s,[op('a','review.add',{week:'2030-01-13',answers:{worked:'Said to Claude',outcomes:'1. Run',hack:'x'}})],DAY);
+  assert.deepStrictEqual(s.reviews['2030-01-13'],{worked:'My words\nSaid to Claude',outcomes:'1. Run'});
+  assert.strictEqual(apply(s,[op('b','review.add',{week:'2030-01-13',answers:{hack:'x'}})],DAY).rejected.length,1);
+});
+
 /* The property the ledger exists for, driven through the real sync core. */
 test('a push that loses to another device rolls the request back, and it applies cleanly after',async()=>{
   const start=base();

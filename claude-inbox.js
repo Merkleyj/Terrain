@@ -13,7 +13,9 @@
    state containing it has reached the cloud.
 
    Requests can add to-dos, goals and steps, attach results, and reschedule.
-   Nothing here can delete anything or tick anything off.
+   They can also record what you told Claude in a check-in: your Big 3, a habit
+   you did, answers to the weekly review. Those only ever add to what is there.
+   Nothing here can delete anything, complete a to-do or undo a tick.
 */
 (function(root,factory){
   if(typeof module==='object'&&module.exports)module.exports=factory();
@@ -24,6 +26,7 @@
 var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5;
 var PRIORITY=['high','med','low'], EST=['5','15','30','60','90'];
 var ROLE=['claude','prep','you'];
+var REVIEW=['worked','didnt','progress','wasted','stop','attention','remove','outcomes'];
 
 function str(v,max){ return typeof v==='string'?v.trim().slice(0,max):''; }
 function pick(v,list){ return list.indexOf(v)>=0?v:''; }
@@ -45,6 +48,9 @@ function links(v){
     .slice(0,MAX_LINKS)
     .map(function(l){return {url:l.url,label:str(l.label,80)||'Open link'};});
 }
+function needDate(v){ return date(v)||reject('No date given'); }
+function shift(day,n){ var d=new Date(day+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
+function same(a,b){ return String(a).trim().toLowerCase()===String(b).trim().toLowerCase(); }
 function linked(list,id,what){
   if(!id)return null;
   return byId(list,id)||reject('That '+what+' no longer exists');
@@ -106,6 +112,51 @@ var OPS={
     var g=byId(s.goals,p.goalId)||reject('That goal no longer exists');
     var text=str(p.text,MAX_TEXT)||reject('No text');
     (g.steps=g.steps||[]).push({id:id,text:text,done:false,claude:true});
+  },
+  /* Fills the empty places in a day's Big 3. What you wrote yourself stays, and
+     if they do not all fit none are added, so nothing is dropped silently. */
+  'big3.add':function(s,p,id,today){
+    var day=needDate(p.date);
+    if(day<today)reject('That day has passed');
+    if(day>shift(today,7))reject('More than a week ahead');
+    if(!s.big3)s.big3={};
+    var have=(s.big3[day]&&s.big3[day].items)||[];
+    var add=[];
+    (Array.isArray(p.items)?p.items:[]).forEach(function(x){
+      x=str(x,MAX_TEXT);
+      if(x&&!have.some(function(i){return same(i.text,x);})&&!add.some(function(y){return same(y,x);}))add.push(x);
+    });
+    if(!add.length)reject('Nothing new to add');
+    if(have.length+add.length>3)reject('Only '+Math.max(0,3-have.length)+' of 3 places left that day');
+    var b=s.big3[day]=s.big3[day]||{items:[],next:''};
+    b.items=have.concat(add.map(function(x,i){return {id:id+'_'+i,text:x,done:false};}));
+  },
+  'big3.done':function(s,p,id,today){
+    var day=needDate(p.date);
+    if(day>today)reject('That day has not come yet');
+    var b=s.big3&&s.big3[day];
+    var it=((b&&b.items)||[]).find(function(x){return p.itemId?x.id===p.itemId:same(x.text,p.text||'');});
+    if(!it)reject('That is not in the Big 3 for that day');
+    it.done=true;
+  },
+  'habit.log':function(s,p,id,today){
+    var h=byId(s.habits,p.habitId)||reject('That habit no longer exists');
+    var day=needDate(p.date);
+    if(day>today)reject('That day has not come yet');
+    if(!s.habitLog)s.habitLog={};
+    (s.habitLog[day]=s.habitLog[day]||{})[h.id]=true;
+  },
+  /* week is the first day of the week, the key the Review tab uses. */
+  'review.add':function(s,p){
+    var week=needDate(p.week),a=p.answers||{};
+    var keys=REVIEW.filter(function(k){return has(a,k)&&str(a[k],MAX_NOTE);});
+    if(!keys.length)reject('No answers');
+    if(!s.reviews)s.reviews={};
+    var rv=s.reviews[week]=s.reviews[week]||{};
+    keys.forEach(function(k){
+      var t=str(a[k],MAX_NOTE),was=str(rv[k],1e6);
+      if(was.indexOf(t)<0)rv[k]=was?was+'\n'+t:t;
+    });
   }
 };
 
