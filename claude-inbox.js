@@ -12,7 +12,8 @@
    database, is applied again. A request is only reported as done once the
    state containing it has reached the cloud.
 
-   Requests can add to-dos, goals and steps, attach results, and reschedule.
+   Requests can add to-dos, goals and steps, attach results, reschedule, and put
+   a workout or run on the calendar.
    They can also record what you told Claude in a check-in: your Big 3, a habit
    you did, something you ate, a run, answers to the weekly review. Those only ever add to what is there.
    money.update carries a short summary from Black Ink. It replaces the summary
@@ -66,6 +67,12 @@ function within(v,max){
 function pastDay(v,today){
   var day=needDate(v);
   if(day>today)reject('That day has not come yet');
+  return day;
+}
+function planDay(v,today){
+  var day=needDate(v);
+  if(day<today)reject('That day has passed');
+  if(day>shift(today,90))reject('More than 90 days ahead');
   return day;
 }
 function rows(v,fn){
@@ -189,6 +196,22 @@ var OPS={
     var mi=within(p.mi,150),sec=Math.round(within(p.sec,172800));
     if(!mi||!sec)reject('A run needs miles and a time');
     (s.runs=s.runs||[]).push({id:id,date:day,mi:mi,sec:sec});
+  },
+  /* Puts one of your saved workouts, or a run, on the calendar. */
+  'workout.plan':function(s,p,id,today){
+    var day=planDay(p.date,today);
+    if(!p.workoutId)reject('No workout given');
+    var w=linked(s.workouts,p.workoutId,'workout');
+    var list=s.workoutSched=s.workoutSched||[];
+    if(list.some(function(x){return x.date===day&&x.workoutId===w.id;}))reject('That is already on the calendar');
+    list.push({id:id,date:day,workoutId:w.id});
+  },
+  'run.plan':function(s,p,id,today){
+    var day=planDay(p.date,today),mi=Math.round(within(p.mi||0,150)*10)/10;
+    var label=(str(p.label,80)||'Run')+(mi?' · '+mi+' mi':'');
+    var list=s.runPlan=s.runPlan||[];
+    if(list.some(function(x){return x.date===day&&same(x.label,label);}))reject('That is already on the calendar');
+    list.push({id:id,date:day,label:label,miles:mi,kind:'easy'});
   },
   /* week is the first day of the week, the key the Review tab uses. */
   'review.add':function(s,p){

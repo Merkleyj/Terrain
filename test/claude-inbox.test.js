@@ -205,3 +205,23 @@ test('refuses meals and runs that are incomplete, impossible or in the future',(
   assert.strictEqual(s.macroLog,undefined);
   assert.strictEqual(s.runs,undefined);
 });
+
+test('puts a saved workout and a run on the calendar, in the form the app uses',()=>{
+  const s=base();s.workouts=[{id:'w1',name:'Pull',exercises:[]}];
+  const r=apply(s,[op('a','workout.plan',{date:DAY,workoutId:'w1'}),op('b','run.plan',{date:'2030-01-16',mi:3.14}),
+    op('c','run.plan',{date:'2030-01-17',label:'Intervals'})],DAY);
+  assert.deepStrictEqual(r.applied,['a','b','c']);
+  assert.deepStrictEqual(s.workoutSched,[{id:'c_a',date:DAY,workoutId:'w1'}]);
+  assert.deepStrictEqual(s.runPlan,[{id:'c_b',date:'2030-01-16',label:'Run · 3.1 mi',miles:3.1,kind:'easy'},
+    {id:'c_c',date:'2030-01-17',label:'Intervals',miles:0,kind:'easy'}]);
+});
+
+test('refuses to plan twice, in the past, too far ahead, or a workout you do not have',()=>{
+  const s=base();s.workouts=[{id:'w1',name:'Pull',exercises:[]}];
+  s.workoutSched=[{id:'mine',date:DAY,workoutId:'w1'}];s.runPlan=[{id:'mine',date:DAY,label:'Run · 3 mi',miles:3,kind:'easy'}];
+  const r=apply(s,[op('a','workout.plan',{date:DAY,workoutId:'w1'}),op('b','workout.plan',{date:'2030-01-14',workoutId:'w1'}),
+    op('c','workout.plan',{date:DAY,workoutId:'nope'}),op('d','workout.plan',{date:DAY}),
+    op('e','run.plan',{date:DAY,mi:3}),op('f','run.plan',{date:'2030-06-01',mi:3}),op('g','run.plan',{mi:3})],DAY);
+  assert.strictEqual(r.rejected.length,7);
+  assert.deepStrictEqual([s.workoutSched.length,s.runPlan.length],[1,1]);
+});
