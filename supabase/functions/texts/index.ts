@@ -10,7 +10,7 @@
    can be confirmed. ROUTINE_URL and ROUTINE_TOKEN are optional and wake Claude
    to read a reply. */
 import { createClient } from '@supabase/supabase-js';
-import { askedHabit, blocked, isYes, localTime, photonSigned, sameSecret, sentId, textRequest } from './core.js';
+import { askedHabit, blocked, isYes, localTime, messageText, photonSigned, sameSecret, sentId, textRequest } from './core.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
@@ -101,7 +101,8 @@ async function inbound(event: any, owner: string) {
   const m = event.message;
   if (event.event !== 'messages' || m?.direction !== 'inbound' || event.space?.type !== 'dm') return say(200, 'Ignored');
   const from = String(m.sender?.id ?? '');
-  const text = m.content?.type === 'text' ? String(m.content.text) : `[sent ${m.content?.type ?? 'something'}, not text]`;
+  const text = messageText(m.content);
+  if (!text) return say(200, 'Ignored');
   if (owner && from !== owner) return say(200, 'Ignored'); // strangers are never answered
 
   const { data: last, error: lastError } = await db.from('claude_texts').select('direction,status,habit,sent_at')

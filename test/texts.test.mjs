@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { createHmac } from 'node:crypto';
-import { askedHabit, blocked, isYes, localTime, photonSigned, sameSecret, sentId, textRequest, DAILY_LIMIT, MAX_BODY } from '../supabase/functions/texts/core.js';
+import { askedHabit, blocked, isYes, localTime, photonSigned, messageText, sameSecret, sentId, textRequest, DAILY_LIMIT, MAX_BODY } from '../supabase/functions/texts/core.js';
 
 test('a missing secret never matches', () => {
   assert.ok(sameSecret('abc', 'abc'));
@@ -59,4 +59,12 @@ test('writes a send request exactly as Photon\'s own library does', () => {
 test('reads the sent message id, or nothing if there is none', () => {
   assert.strictEqual(sentId(Uint8Array.from([0, 0, 0, 0, 7, 10, 5, 10, 3, 97, 98, 99])), 'abc');
   assert.strictEqual(sentId(Uint8Array.from([0, 0, 0, 0, 0])), '');
+});
+
+test('keeps what you sent and ignores read receipts', () => {
+  assert.strictEqual(messageText({ type: 'text', text: 'Tacos' }), 'Tacos');
+  assert.strictEqual(messageText({ type: 'reaction', emoji: '👍' }), '[reacted 👍]');
+  assert.strictEqual(messageText({ type: 'attachment' }), '[sent attachment, not text]');
+  assert.strictEqual(messageText({ type: 'read' }), '');
+  assert.strictEqual(messageText(undefined), '');
 });

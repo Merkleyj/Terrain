@@ -36,6 +36,18 @@ export function isYes(text) {
   return /^(yes|yep|yeah|yup|y|done|did|did it|i did|yes i did)[.!]*$/i.test((text || '').trim());
 }
 
+/* What you sent, in words, or '' for things you did not send yourself, such as a
+   read receipt. Those must not count as the message before your answer. */
+export function messageText(content) {
+  switch (content?.type) {
+    case 'text': return String(content.text ?? '');
+    case 'richlink': return String(content.url ?? '');
+    case 'reaction': return `[reacted ${content.emoji}]`;
+    case 'attachment': case 'contact': case 'group': return `[sent ${content.type}, not text]`;
+    default: return '';
+  }
+}
+
 /* The habit a bare yes is answering: the question must be the message just
    before it, and recent. The day asked about travels with it, so an answer
    after midnight still counts for the right day. */
