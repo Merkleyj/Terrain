@@ -1584,6 +1584,7 @@ function vOverview(){
 
   const todayRow=[big3Card,agendaCard].concat(capCard?[capCard]:[]);
 
+  const money=moneyCard();
   const row1=[];
   if(enabled('todo'))row1.push('<div class="card"><div class="card-h"><h3>Priorities</h3><button class="btn ghost sm spacer" data-act="nav" data-id="todo">Open</button></div>'+prioReal+'</div>');
   if(enabled('next'))row1.push('<div class="card"><div class="card-h"><h3>Next actions</h3><button class="btn ghost sm spacer" data-act="nav" data-id="next">Open</button></div>'+naHtml+'</div>');
@@ -1607,7 +1608,7 @@ function vOverview(){
   row3.push('<div class="card"><div class="card-h"><h3>Upcoming deadlines</h3></div>'+upHtml+readEmbed+'</div>');
 
   const rowHtml=arr=>arr.length?'<div class="grid g'+Math.min(arr.length,4)+'" style="margin-bottom:16px">'+arr.join('')+'</div>':'';
-  return heroHtml+rowHtml(todayRow)+rowHtml(row1)+rowHtml(row2)+rowHtml(row3);
+  return heroHtml+rowHtml(todayRow)+(money?rowHtml([money]):'')+rowHtml(row1)+rowHtml(row2)+rowHtml(row3);
 }
 function macroRow(lab,val,goal,color,unit){
   const p=pct(val,goal);
@@ -1970,6 +1971,23 @@ function claudeChip(t){
   if(!c.note&&!(c.links||[]).length)return '<span class="metachip">'+label+'</span>';
   return '<button class="metachip'+(c.ready?' ready':'')+'" title="See what Claude left here" data-act="claude-open" data-id="'+esc(t.id)+'">'+label+'</button>';
 }
+/* Black Ink summary, left here by Claude (see money.update in claude-inbox.js).
+   It says nothing once it is a week old, rather than show stale figures. */
+function moneyNow(){
+  const m=S().money;
+  return m&&m.asOf&&diffDays(todayStr(),m.asOf)<=7?m:null;
+}
+function goalMoney(g){
+  const m=moneyNow(),x=m&&(m.goals||[]).find(y=>y.goalId===g.id);
+  return x?'<div class="faint" style="font-size:12.5px;margin-top:6px">'+esc(x.text)+' \u00b7 Black Ink, '+fmtD(m.asOf)+'</div>':'';
+}
+function moneyCard(){
+  const m=moneyNow(),t=todayStr();
+  const al=m?(m.alerts||[]).filter(a=>!a.due||a.due>=t):[];
+  if(!al.length)return '';
+  return '<div class="card"><div class="card-h"><h3>Money to watch</h3><span class="spacer faint" style="font-size:12px">Black Ink, '+fmtD(m.asOf)+'</span></div>'+
+    al.map(a=>{const rd=relDue(a.due);return '<div class="row" style="padding:8px 2px"><div style="width:8px;height:8px;border-radius:50%;background:var(--wheat);flex:none"></div><div class="txt"><div class="t" style="font-size:13.5px">'+esc(a.text)+'</div></div>'+(rd?'<span class="tag" style="color:var(--ink-soft)">'+rd.txt+'</span>':'')+'</div>';}).join('')+'</div>';
+}
 function goalCalc(g){
   const w=S().settings.goalWeights;
   const parts=[];
@@ -2236,7 +2254,7 @@ function vGoals(){
         '<div style="display:flex;gap:4px;flex:none"><button class="icon-btn" data-act="goal-edit" data-id="'+g.id+'" aria-label="edit">'+svg(I.edit)+'</button><button class="icon-btn" data-act="goal-del" data-id="'+g.id+'" aria-label="delete">'+svg(I.trash)+'</button></div>'+
       '</div>'+
       '<div style="display:flex;align-items:center;gap:12px;margin:14px 0 2px"><div style="flex:1">'+bar(p,col)+'</div><span class="mono" style="font-size:13px;font-weight:600;color:'+col+'">'+p+'%</span></div>'+
-      breakdown+
+      breakdown+goalMoney(g)+
       (projChips?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+projChips+'</div>':'')+
       (openT?'<div style="margin-top:8px"><span class="eyebrow" style="display:block;margin-bottom:2px">Open linked tasks</span>'+openT+'</div>':'')+
       '<div style="margin-top:8px">'+steps+'</div>'+stepCtl+

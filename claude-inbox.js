@@ -15,6 +15,8 @@
    Requests can add to-dos, goals and steps, attach results, and reschedule.
    They can also record what you told Claude in a check-in: your Big 3, a habit
    you did, answers to the weekly review. Those only ever add to what is there.
+   money.update carries a short summary from Black Ink. It replaces the summary
+   before it, never anything you entered.
    Nothing here can delete anything, complete a to-do or undo a tick.
 */
 (function(root,factory){
@@ -23,7 +25,7 @@
 })(typeof self!=='undefined'?self:this,function(){
 'use strict';
 
-var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5;
+var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5, MAX_ALERTS=5;
 var PRIORITY=['high','med','low'], EST=['5','15','30','60','90'];
 var ROLE=['claude','prep','you'];
 var REVIEW=['worked','didnt','progress','wasted','stop','attention','remove','outcomes'];
@@ -157,6 +159,22 @@ var OPS={
       var t=str(a[k],MAX_NOTE),was=str(rv[k],1e6);
       if(was.indexOf(t)<0)rv[k]=was?was+'\n'+t:t;
     });
+  },
+  /* A dated summary: one line per goal it has figures for, and what to watch.
+     Shown beside a goal; it never changes the goal's steps or its progress. */
+  'money.update':function(s,p,id,today){
+    var asOf=needDate(p.asOf);
+    if(asOf>today)reject('That day has not come yet');
+    if(s.money&&s.money.asOf>asOf)reject('There is a newer summary');
+    var goals=(Array.isArray(p.goals)?p.goals:[]).map(function(x){
+      x=x||{};
+      return {goalId:linked(s.goals,x.goalId,'goal')?x.goalId:'',text:str(x.text,MAX_TEXT)};
+    }).filter(function(x){return x.goalId&&x.text;});
+    var alerts=(Array.isArray(p.alerts)?p.alerts:[]).map(function(x){
+      x=x||{};
+      return {text:str(x.text,MAX_TEXT),due:date(x.due)};
+    }).filter(function(x){return x.text;}).slice(0,MAX_ALERTS);
+    s.money={asOf:asOf,goals:goals,alerts:alerts};
   }
 };
 

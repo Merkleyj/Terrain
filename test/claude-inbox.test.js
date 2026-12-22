@@ -128,6 +128,19 @@ test('review answers add to what you wrote and ignore unknown fields',()=>{
   assert.strictEqual(apply(s,[op('b','review.add',{week:'2030-01-13',answers:{hack:'x'}})],DAY).rejected.length,1);
 });
 
+test('a money summary replaces the last one and touches nothing else',()=>{
+  const s=base(),before=JSON.stringify({...s,claudeOps:0});
+  let r=apply(s,[op('a','money.update',{asOf:'2030-01-14',goals:[{goalId:'g1',text:'Half paid'}],alerts:[{text:'Rent',due:'2030-01-20'},{text:' '}]})],DAY);
+  assert.deepStrictEqual(r.applied,['a']);
+  assert.deepStrictEqual(s.money,{asOf:'2030-01-14',goals:[{goalId:'g1',text:'Half paid'}],alerts:[{text:'Rent',due:'2030-01-20'}]});
+  r=apply(s,[op('b','money.update',{asOf:DAY,alerts:[]}),op('c','money.update',{asOf:'2030-01-14'}),op('d','money.update',{asOf:'2030-01-16'}),
+    op('e','money.update',{asOf:DAY,goals:[{goalId:'gone',text:'x'}]}),op('f','money.update',{asOf:DAY,alerts:[{text:'x',due:'soon'}]}),op('g','money.update',{asOf:DAY,goals:[null],alerts:'x'})],DAY);
+  assert.deepStrictEqual(r.applied,['b','g']);
+  assert.strictEqual(r.rejected.length,4);
+  assert.deepStrictEqual(s.money,{asOf:DAY,goals:[],alerts:[]});
+  delete s.money;assert.strictEqual(JSON.stringify({...s,claudeOps:0}),before);
+});
+
 /* The property the ledger exists for, driven through the real sync core. */
 test('a push that loses to another device rolls the request back, and it applies cleanly after',async()=>{
   const start=base();
