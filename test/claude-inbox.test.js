@@ -251,3 +251,20 @@ test('results and dates also reach a task inside a project',()=>{
   assert.ok(!('priority' in t));
   assert.strictEqual(s.todos.length,2);
 });
+
+test('a goal step can carry a due date, and keeps one you changed',()=>{
+  const s=base();
+  s.goals[0].steps=[{id:'s1',text:'Book',done:false},{id:'s2',text:'Old',done:true}];
+  const r=apply(s,[
+    op('a','goal.step',{goalId:'g1',text:'Go',due:'2030-03-01'}),
+    op('b','goal.step',{goalId:'g1',stepId:'s1',due:'2030-02-01',expectDue:null}),
+    op('c','goal.step',{goalId:'g1',stepId:'s1',due:'2030-02-09',expectDue:null}),
+    op('d','goal.step',{goalId:'g1',stepId:'s2',due:'2030-02-09',expectDue:null}),
+    op('e','goal.step',{goalId:'g1',stepId:'s1',due:'2030-02-31',expectDue:'2030-02-01'}),
+    op('f','goal.add',{title:'New',steps:['Plain',{text:'Dated',due:'2030-04-01'}]})],DAY);
+  assert.deepStrictEqual(r.applied,['a','b','f']);
+  assert.strictEqual(r.rejected.length,3);
+  assert.deepStrictEqual(s.goals[0].steps.map(x=>x.due),['2030-02-01',undefined,'2030-03-01']);
+  assert.strictEqual(s.goals[0].steps[0].text,'Book');
+  assert.deepStrictEqual(s.goals[1].steps.map(x=>[x.text,x.due]),[['Plain',null],['Dated','2030-04-01']]);
+});
