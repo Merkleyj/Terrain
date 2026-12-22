@@ -1,4 +1,5 @@
--- Text check-ins. NOT applied to the live project yet.
+-- Text check-ins. Applied to the live project as migration "claude_texts";
+-- kept here as the record of it.
 -- Claude queues a text with: select claude.text_owner('...');
 -- Needs two Vault secrets: texts_url (the function's address) and texts_key.
 create extension if not exists pg_net;
