@@ -1966,12 +1966,12 @@ function metaChips(t){
   if(t.est)out+='<span class="metachip">'+lbl(ESTS,String(t.est))+'</span>';
   return out;
 }
-function claudeChip(t){
+function claudeChip(t,proj){
   const c=t.claude;if(!c)return '';
   const label=c.ready?'Claude: ready':c.role==='claude'?'Claude is on it':c.role==='prep'?'Claude is prepping':c.added?'From Claude':c.note?'Claude\u2019s note':'';
   if(!label)return '';
   if(!c.note&&!(c.links||[]).length)return '<span class="metachip">'+label+'</span>';
-  return '<button class="metachip'+(c.ready?' ready':'')+'" title="See what Claude left here" data-act="claude-open" data-id="'+esc(t.id)+'">'+label+'</button>';
+  return '<button class="metachip'+(c.ready?' ready':'')+'" title="See what Claude left here" data-act="claude-open" data-id="'+esc(t.id)+'"'+(proj?' data-proj="'+esc(proj)+'"':'')+'>'+label+'</button>';
 }
 /* Black Ink summary, left here by Claude (see money.update in claude-inbox.js).
    It says nothing once it is a week old, rather than show stale figures. */
@@ -2301,7 +2301,7 @@ function vProjects(){
     const tasks=clip.map(t=>{
       const st=PSMAP[t.status||'todo'], rd=relDue(t.due);
       return '<div class="ptask" data-drag-item data-id="'+t.id+'"><span class="grip" data-grip aria-label="drag to reorder">'+svg(I.grip)+'</span><button class="status-btn" style="background:var(--'+st[2]+')" data-act="ptask-cycle" data-proj="'+p.id+'" data-id="'+t.id+'">'+st[1]+'</button>'+
-        '<div class="txt"><div class="t" style="font-size:13.5px'+(t.status==='done'?';text-decoration:line-through;color:var(--ink-faint)':'')+'">'+esc(t.text)+'</div></div>'+
+        '<div class="txt"><div class="t" style="font-size:13.5px'+(t.status==='done'?';text-decoration:line-through;color:var(--ink-faint)':'')+'">'+esc(t.text)+'</div>'+(t.claude&&t.status!=='done'?'<div class="sub">'+claudeChip(t,p.id)+'</div>':'')+'</div>'+
         (t.focusMin?'<button class="metachip" style="cursor:pointer" title="View / edit logged time" data-act="tlog-open" data-kind="ptask" data-id="'+t.id+'" data-proj="'+p.id+'">'+svg(I.clock)+fmtMin(t.focusMin)+'</button>':'')+
         (rd&&t.status!=='done'?'<span class="tag" style="color:'+(rd.cls==='over'?'var(--clay)':'var(--ink-soft)')+'">'+rd.txt+'</span>':'')+
         focusBtn('ptask',t.id,p.id)+'<button class="icon-btn" data-act="ptask-edit" data-proj="'+p.id+'" data-id="'+t.id+'">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="ptask-del" data-proj="'+p.id+'" data-id="'+t.id+'">'+svg(I.trash)+'</button></div>';
@@ -4109,11 +4109,15 @@ const actions={
   'todo-toggle'(el){const t=S().todos.find(x=>x.id===el.dataset.id);if(t){completeTodo(t);commit();}},
   'na-ptask'(el){const p=S().projects.find(x=>x.id===el.dataset.proj);if(!p)return;const t=(p.tasks||[]).find(x=>x.id===el.dataset.id);if(t){t.status='done';commit();}},
   'claude-open'(el){
-    const t=S().todos.find(x=>x.id===el.dataset.id);if(!t||!t.claude)return;
+    const p=el.dataset.proj?S().projects.find(x=>x.id===el.dataset.proj):null;
+    const t=((p?p.tasks:S().todos)||[]).find(x=>x.id===el.dataset.id);if(!t||!t.claude)return;
     const c=t.claude;
     openModal({title:t.text,ok:t.done?'Close':'Mark done',fields:[
       {key:'_c',type:'claude',label:'From Claude \u00b7 '+(c.at?fmtDL(c.at):''),value:c.note||'',links:c.links||[]}
-    ],onSave(){if(!t.done){completeTodo(t);commit();}}});
+    ],onSave(){
+      if(p){t.status='done';t.completedAt=todayStr();ui.peekDone.add(t.id);commit();}
+      else if(!t.done){completeTodo(t);commit();}
+    }});
   },
   'todo-edit'(el){
     const t=S().todos.find(x=>x.id===el.dataset.id);if(!t)return;

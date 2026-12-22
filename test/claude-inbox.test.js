@@ -225,3 +225,19 @@ test('refuses to plan twice, in the past, too far ahead, or a workout you do not
   assert.strictEqual(r.rejected.length,7);
   assert.deepStrictEqual([s.workoutSched.length,s.runPlan.length],[1,1]);
 });
+
+test('results and dates also reach a task inside a project',()=>{
+  const s=base();
+  s.projects[0].tasks=[{id:'k1',text:'Plan',status:'progress',due:'2030-01-10'},{id:'k2',text:'Old',status:'done',due:null}];
+  const r=apply(s,[
+    op('a','todo.result',{todoId:'k1',note:'Draft plan',role:'claude'}),
+    op('b','todo.update',{todoId:'k1',due:'2030-02-01',expectDue:'2030-01-10',priority:'high'}),
+    op('c','todo.update',{todoId:'k1',due:'2030-03-01',expectDue:'2030-01-10'}),
+    op('d','todo.result',{todoId:'k2',note:'Late'})],DAY);
+  assert.deepStrictEqual(r.applied,['a','b']);
+  assert.deepStrictEqual(r.rejected.map(x=>x.note),['The due date was changed since','That to-do is already done']);
+  const t=s.projects[0].tasks[0];
+  assert.deepStrictEqual([t.status,t.due,t.claude.note,t.claude.ready],['progress','2030-02-01','Draft plan',true]);
+  assert.ok(!('priority' in t));
+  assert.strictEqual(s.todos.length,2);
+});

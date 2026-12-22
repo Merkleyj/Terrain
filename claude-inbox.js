@@ -12,8 +12,8 @@
    database, is applied again. A request is only reported as done once the
    state containing it has reached the cloud.
 
-   Requests can add to-dos, goals and steps, attach results, reschedule, and put
-   a workout or run on the calendar.
+   Requests can add to-dos, goals and steps, attach results to a to-do or a
+   project task, reschedule either, and put a workout or run on the calendar.
    They can also record what you told Claude in a check-in: your Big 3, a habit
    you did, something you ate, a run, answers to the weekly review. Those only ever add to what is there.
    money.update carries a short summary from Black Ink. It replaces the summary
@@ -90,9 +90,12 @@ function linked(list,id,what){
 }
 function area(s,id){ return byId(s.areas,id)?id:''; }
 
+/* A to-do, or a task inside a project. Both keep Claude's note the same way. */
 function openTodo(s,id){
-  var t=byId(s.todos,id)||reject('That to-do no longer exists');
-  if(t.done)reject('That to-do is already done');
+  var t=byId(s.todos,id);
+  (s.projects||[]).forEach(function(p){ t=t||byId(p.tasks,id); });
+  if(!t)reject('That to-do no longer exists');
+  if(t.done||t.status==='done')reject('That to-do is already done');
   return t;
 }
 function mark(t,p,today){
@@ -127,7 +130,7 @@ var OPS={
       if(due&&t.due&&due>t.due)t.postpones=(t.postpones||0)+1;
       t.due=due;
     }
-    if(pick(p.priority,PRIORITY))t.priority=p.priority;
+    if(pick(p.priority,PRIORITY)&&byId(s.todos,t.id))t.priority=p.priority; // project tasks have none
     mark(t,p,today);
   },
   'todo.result':function(s,p,id,today){
