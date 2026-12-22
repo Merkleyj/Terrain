@@ -1193,7 +1193,7 @@ function tvHtml(){
   const exToday=[];
   if(enabled('workouts')){
     const lg=S().workoutLog.filter(l=>l.date===t);
-    lg.forEach(l=>{const n=(l.sets||[]).length;exToday.push({txt:(l.workoutName||wkName(l.workoutId)),tag:n+' set'+(n===1?'':'s'),done:true});});
+    lg.forEach(l=>{const n=(l.sets||[]).length;exToday.push({txt:(l.workoutName||wkName(l.workoutId)),tag:n?n+' set'+(n===1?'':'s'):'Done',done:true});});
     S().workoutSched.filter(x=>x.date===t).slice(lg.length).forEach(x=>exToday.push({txt:wkName(x.workoutId),tag:'Scheduled',done:false}));
   }
   if(enabled('running')){
@@ -1638,7 +1638,7 @@ function dayEvents(date){
       const m=sched.find(s=>s.workoutId===l.workoutId&&!usedSched.has(s.id))||sched.find(s=>!usedSched.has(s.id));
       if(m)usedSched.add(m.id);
       const sets=(l.sets||[]).length, nEx=exCount(l.sets);
-      out.push({src:'workout',id:l.id,text:(l.workoutName||wkName(l.workoutId))+' · '+sets+' set'+(sets===1?'':'s')+(nEx?' · '+nEx+' ex':''),done:true,del:'wlog-del-day'});
+      out.push({src:'workout',id:l.id,text:(l.workoutName||wkName(l.workoutId))+(sets?' · '+sets+' set'+(sets===1?'':'s'):'')+(nEx?' · '+nEx+' ex':''),done:true,del:'wlog-del-day'});
     });
     sched.filter(s=>!usedSched.has(s.id)).forEach(s=>out.push({src:'workout',id:s.id,text:wkName(s.workoutId),done:false,del:'wsched-del'}));
   }
@@ -2532,11 +2532,22 @@ function exBests(){
   }));
   return [...m.values()].filter(e=>e.best);
 }
+/* A session can be logged as simply done, with no sets. It counts as a session
+   everywhere (stats, badges, calendar) and leaves set counts and bests alone. */
+function doneOnly(date,workoutId){return S().workoutLog.find(l=>l.date===date&&l.workoutId===workoutId&&!(l.sets||[]).length);}
+function startSession(workoutId){
+  // Adding sets to something already marked done today fills in that entry
+  // instead of logging the same workout twice.
+  const l=doneOnly(todayStr(),workoutId);
+  ui.session={workoutId,date:todayStr(),sets:[]};
+  if(l)ui.session.editId=l.id;
+  ui.view='workouts';render();window.scrollTo(0,0);
+}
 function exCount(sets){return new Set((sets||[]).map(x=>x.exName||x.exId)).size;}
 function vWorkouts(){
   if(ui.session)return vSession();
   const ws=S().workouts,t=todayStr();
-  const head='<div class="sect-head"><div class="lead"><h2>Workouts</h2><p>Build workout templates, then log sessions against them, set by set. Schedule sessions and they land on your calendar.</p></div>'+
+  const head='<div class="sect-head"><div class="lead"><h2>Workouts</h2><p>Build workout templates, then log sessions set by set, or just mark one done. Schedule sessions and they land on your calendar.</p></div>'+
     '<div class="actions"><button class="btn primary" data-act="wk-add">'+svg(I.plus)+'New workout</button></div></div>';
   const cards=ws.length?ws.map(w=>{
     const exItems=(w.exercises||[]).map(ex=>{
@@ -2555,7 +2566,8 @@ function vWorkouts(){
         '<div style="display:flex;gap:4px;flex:none"><button class="icon-btn" data-act="wk-rename" data-id="'+w.id+'" aria-label="rename">'+svg(I.edit)+'</button><button class="icon-btn" data-act="wk-del" data-id="'+w.id+'" aria-label="delete">'+svg(I.trash)+'</button></div></div>'+
       '<div style="margin-top:8px">'+(exs||'<p class="faint" style="font-size:13px;margin:4px 0">No exercises yet \u2014 add some below.</p>')+'</div>'+
       '<div class="addbar" style="margin-top:10px"><input class="inp" placeholder="Add an exercise\u2026" data-enter="wex-add" data-wk="'+w.id+'"><button class="btn sm" data-act="wex-add" data-wk="'+w.id+'">'+svg(I.plus)+'Exercise</button></div>'+
-      '<div style="display:flex;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><button class="btn sm primary" data-act="wk-start" data-id="'+w.id+'">Log session</button><button class="btn sm" data-act="wk-sched" data-id="'+w.id+'">'+svg(I.calendar)+'Schedule</button></div>'+
+      '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><button class="btn sm primary" data-act="wk-start" data-id="'+w.id+'">Log session</button>'+
+        (S().workoutLog.some(l=>l.date===t&&l.workoutId===w.id)?'<span class="tag" style="color:var(--sage);align-self:center">Done today</span>':'<button class="btn sm" data-act="wk-done" data-id="'+w.id+'">'+svg(I.check)+'Mark done</button>')+'<button class="btn sm" data-act="wk-sched" data-id="'+w.id+'">'+svg(I.calendar)+'Schedule</button></div>'+
     '</div>';
   }).join(''):'<div class="card">'+emptyBox('No workouts yet. Create a template \u2014 like \u201cPush Day\u201d \u2014 and add its exercises.','dumbbell')+'</div>';
   const sched=S().workoutSched.filter(s=>s.date>=t).sort((a,b)=>a.date<b.date?-1:1).slice(0,7);
@@ -2567,7 +2579,7 @@ function vWorkouts(){
   const logs=S().workoutLog.slice().sort((a,b)=>a.date<b.date?1:-1).slice(0,10);
   const histHtml=logs.length?logs.map(l=>{
     const nEx=exCount(l.sets);
-    return '<button class="day-ev" data-act="wlog-view" data-id="'+l.id+'"><span class="cal-dot" style="background:var(--plum)"></span><span class="day-ev-txt">'+esc(l.workoutName)+' <span class="faint">\u00b7 '+fmtD(l.date)+'</span></span><span class="mono faint" style="font-size:11.5px">'+(l.sets||[]).length+' sets \u00b7 '+nEx+' ex</span></button>';
+    return '<button class="day-ev" data-act="wlog-view" data-id="'+l.id+'"><span class="cal-dot" style="background:var(--plum)"></span><span class="day-ev-txt">'+esc(l.workoutName)+' <span class="faint">\u00b7 '+fmtD(l.date)+'</span></span><span class="mono faint" style="font-size:11.5px">'+(nEx?(l.sets||[]).length+' sets \u00b7 '+nEx+' ex':'Done')+'</span></button>';
   }).join(''):emptyBox('No sessions logged yet.','dumbbell');
   // Sets per week \u2014 the one workload number that means the same thing for a
   // barbell, a cable stack and a set of pull-ups (see setRank above).
@@ -2637,10 +2649,10 @@ function vSession(){
   }).join('');
   const ed=!!s.editId;
   const total=s.sets.length,nEx=exCount(s.sets);
-  return '<div class="sect-head"><div class="lead"><h2>'+(ed?'Edit session':'Log session')+'</h2><p>'+esc(w.name)+' \u2014 '+(ed?'change any set, or the date, then save. ':'add each set as you go. ')+'Leave Weight blank for bodyweight moves.'+(ed?' Discard leaves the saved session untouched.':' Nothing is stored until you hit Finish &amp; save.')+'</p></div>'+
+  return '<div class="sect-head"><div class="lead"><h2>'+(ed?'Edit session':'Log session')+'</h2><p>'+esc(w.name)+' \u2014 '+(ed?'change any set, or the date, then save. ':'add each set as you go. ')+'Leave Weight blank for bodyweight moves.'+(ed?' Discard leaves the saved session untouched.':' Not in the mood for sets? Save without them and it still counts.')+'</p></div>'+
     '<div class="actions"><input class="inp" type="date" data-change="session-date" value="'+s.date+'" max="'+todayStr()+'" style="width:auto"></div></div>'+
     '<div class="card">'+((blocks+orphans)||emptyBox('This workout has no exercises yet. Discard, add some, then start again.','dumbbell'))+'</div>'+
-    '<div class="card" style="margin-top:16px;display:flex;align-items:center;gap:20px;flex-wrap:wrap"><div class="metric"><span class="n" style="font-size:24px">'+total+'</span><span class="l">Sets</span></div><div class="metric"><span class="n" style="font-size:24px">'+nEx+'</span><span class="l">Exercises</span></div><div style="margin-left:auto;display:flex;gap:9px"><button class="btn ghost" data-act="session-cancel">Discard</button><button class="btn primary" data-act="session-save">'+(ed?'Save changes':'Finish &amp; save')+'</button></div></div>';
+    '<div class="card" style="margin-top:16px;display:flex;align-items:center;gap:20px;flex-wrap:wrap"><div class="metric"><span class="n" style="font-size:24px">'+total+'</span><span class="l">Sets</span></div><div class="metric"><span class="n" style="font-size:24px">'+nEx+'</span><span class="l">Exercises</span></div><div style="margin-left:auto;display:flex;gap:9px"><button class="btn ghost" data-act="session-cancel">Discard</button><button class="btn primary" data-act="session-save">'+(ed?'Save changes':total?'Finish &amp; save':'Save without sets')+'</button></div></div>';
 }
 
 /* ---------- VIEW: RUNNING ---------- */
@@ -3533,7 +3545,7 @@ const actions={
   'qa-mode'(el){ui.qaMode=el.dataset.id;qaRerender();},
   'qa-food'(){ui.macroDate=todayStr();ui.view='macros';closeQa();render();window.scrollTo(0,0);},
   'qa-goto'(el){ui.view=el.dataset.id;closeQa();render();window.scrollTo(0,0);},
-  'qa-wk-pick'(el){const id=el.dataset.id;closeQa();ui.session={workoutId:id,date:todayStr(),sets:[]};ui.view='workouts';render();window.scrollTo(0,0);},
+  'qa-wk-pick'(el){const id=el.dataset.id;closeQa();startSession(id);},
   'qa-sk-pick'(el){const id=el.dataset.id;closeQa();ui.view='skills';startSkTimer(id);window.scrollTo(0,0);toast('Timer started');},
   // open the book/podcast straight to its notes so you can capture a thought
   'qa-read-pick'(el){const id=el.dataset.id;closeQa();ui.view='reading';render();window.scrollTo(0,0);ui.rvEdit=null;ui.rvOpen=new Set();openReadView(id,true);},
@@ -3702,7 +3714,14 @@ const actions={
   'wlog-del-day'(el){const d=el.dataset.date;const i=S().workoutLog.findIndex(x=>x.id===el.dataset.id);if(i<0)return;const[rm]=S().workoutLog.splice(i,1);commit();if(d)openDay(d);toast('Session deleted',()=>{S().workoutLog.splice(Math.min(i,S().workoutLog.length),0,rm);commit();if(d)openDay(d);});},
   // remove a logged run from the calendar day view
   'run-del-day'(el){const d=el.dataset.date;const i=S().runs.findIndex(x=>x.id===el.dataset.id);if(i<0)return;const[rm]=S().runs.splice(i,1);commit();if(d)openDay(d);toast('Run deleted',()=>{S().runs.splice(Math.min(i,S().runs.length),0,rm);commit();if(d)openDay(d);});},
-  'wk-start'(el){ui.session={workoutId:el.dataset.id,date:todayStr(),sets:[]};ui.view='workouts';render();window.scrollTo(0,0);},
+  'wk-start'(el){startSession(el.dataset.id);},
+  // One tap: this workout happened today, no sets recorded.
+  'wk-done'(el){
+    const w=S().workouts.find(x=>x.id===el.dataset.id);if(!w)return;
+    const l={id:uid(),date:todayStr(),workoutId:w.id,workoutName:w.name,sets:[]};
+    S().workoutLog.push(l);commit();
+    toast(w.name+' done today',()=>{const i=S().workoutLog.findIndex(x=>x.id===l.id);if(i>=0)S().workoutLog.splice(i,1);commit();});
+  },
   // Leaving Weight blank logs a bodyweight set (dips, pull-ups, push-ups) —
   // reps are the only thing required.
   'set-add'(el){if(!ui.session)return;const ex=el.dataset.ex;const we=document.getElementById('we-'+ex),wr=document.getElementById('wr-'+ex);const w=we&&we.value!==''?+we.value:0,r=wr&&wr.value!==''?+wr.value:NaN;if(isNaN(w)||w<0||isNaN(r)||r<=0){toast('Enter your reps first');return;}ui.session.sets.push({exId:ex,w,r});render();},
@@ -3711,7 +3730,6 @@ const actions={
   'session-cancel'(){ui.session=null;render();},
   'session-save'(){
     const s=ui.session;if(!s)return;
-    if(!s.sets.length){toast('Add at least one set first');return;}
     const w=S().workouts.find(x=>x.id===s.workoutId);
     const exName=id=>{if(w)for(const e of (w.exercises||[])){if(e.id===id)return e.name;for(const a of (e.alts||[]))if(a.id===id)return a.name;for(const sp of (e.supers||[]))if(sp.id===id)return sp.name;}return'';};
     // Keep the name a set was logged under if the template no longer has that
@@ -3743,7 +3761,7 @@ const actions={
     const by={};(l.sets||[]).forEach(st=>{(by[st.exName]=by[st.exName]||[]).push(st);});
     const nEx=exCount(l.sets);
     const body=Object.keys(by).map(name=>'<div class="wex" style="padding:10px 2px"><div style="font-weight:600;font-size:13.5px;margin-bottom:7px">'+esc(name)+'</div><div style="display:flex;gap:6px;flex-wrap:wrap">'+by[name].map(st=>'<span class="setchip">'+setLabel(st)+'</span>').join('')+'</div></div>').join('');
-    $('#modal-root').innerHTML='<div class="overlay" data-act="modal-bg"><div class="modal"><div class="modal-h"><h3>'+esc(l.workoutName)+'</h3><div class="faint" style="font-size:12.5px;margin-top:2px">'+fmtDL(l.date)+' \u00b7 '+(l.sets||[]).length+' sets \u00b7 '+nEx+' exercise'+(nEx===1?'':'s')+'</div></div><div class="modal-b">'+body+'</div><div class="modal-f"><button class="btn ghost" data-act="wlog-del" data-id="'+l.id+'">'+svg(I.trash)+'Delete</button><button class="btn" data-act="wlog-edit" data-id="'+l.id+'">'+svg(I.edit)+'Edit</button><button class="btn primary" data-act="modal-cancel">Close</button></div></div></div>';
+    $('#modal-root').innerHTML='<div class="overlay" data-act="modal-bg"><div class="modal"><div class="modal-h"><h3>'+esc(l.workoutName)+'</h3><div class="faint" style="font-size:12.5px;margin-top:2px">'+fmtDL(l.date)+(nEx?' \u00b7 '+(l.sets||[]).length+' sets \u00b7 '+nEx+' exercise'+(nEx===1?'':'s'):'')+'</div></div><div class="modal-b">'+(body||'<p class="muted" style="font-size:13px;margin:0">Marked done, no sets logged. Edit to add some or change the date.</p>')+'</div><div class="modal-f"><button class="btn ghost" data-act="wlog-del" data-id="'+l.id+'">'+svg(I.trash)+'Delete</button><button class="btn" data-act="wlog-edit" data-id="'+l.id+'">'+svg(I.edit)+'Edit</button><button class="btn primary" data-act="modal-cancel">Close</button></div></div></div>';
   },
   'wlog-del'(el){closeModal();const i=S().workoutLog.findIndex(x=>x.id===el.dataset.id);if(i<0)return;const[rm]=S().workoutLog.splice(i,1);commit();toast('Session deleted',()=>{S().workoutLog.splice(Math.min(i,S().workoutLog.length),0,rm);commit();});},
 
