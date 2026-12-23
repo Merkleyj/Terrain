@@ -98,7 +98,12 @@ test('starts on the first few words', () => {
   assert.deepStrictEqual(Voice.firstWords('Fourteen, Captain, and nine of them'), { say: 'Fourteen, Captain,', rest: 'and nine of them' });
   assert.deepStrictEqual(Voice.firstWords('You have fourteen open tasks and three are'), { say: 'You have fourteen open tasks', rest: 'and three are' });
   assert.strictEqual(Voice.firstWords('Yes, it is'), null);
+  assert.deepStrictEqual(Voice.firstWords('Nine, Captain. The'), { say: 'Nine, Captain.', rest: 'The' });
   assert.strictEqual(Voice.firstWords('Your next run is at 6 a.m. tomorrow'), null);
+});
+
+test('tidied punctuation is not more talking', () => {
+  assert.ok(Voice.sameWords('what is on my list', 'What is on my list?') && !Voice.sameWords('add milk', 'add milk and eggs'));
 });
 
 test('waits longer when a sentence is left hanging', () => {

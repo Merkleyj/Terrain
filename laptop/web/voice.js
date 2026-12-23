@@ -23,7 +23,7 @@ function sentences(buf){
 function firstWords(buf){
   for(const m of buf.matchAll(/[,;:—–]\s+|[.!?]+["')”’]*\s+|\s+(?=(?:and|but|so|which|with|because|before|after|while|though|or)\s)/g)){
     const end=m.index+m[0].length;
-    if(m.index>=15&&!/\b(?:Mr|Mrs|Ms|Dr|St|vs|[ap]\.m)\.\s+$/i.test(buf.slice(0,end)))return {say:buf.slice(0,end).trim(),rest:buf.slice(end)};
+    if(m.index>=9&&!/\b(?:Mr|Mrs|Ms|Dr|St|vs|[ap]\.m)\.\s+$/i.test(buf.slice(0,end)))return {say:buf.slice(0,end).trim(),rest:buf.slice(end)};
   }
   return null;
 }
@@ -32,6 +32,12 @@ function firstWords(buf){
    left hanging on "and" or "um" gets longer. */
 function patience(heard){
   return /\b(and|or|but|so|um+|uh+|er|the|a|an|to|of|for|my|with|in|on|at|is|are|that|because|if|about|like|then|from|by|add)$/i.test(heard.replace(/[\s.,?!…]+$/,''))?2200:850;
+}
+
+/* The browser tidies capitals and commas after you stop. That isn't talking. */
+function sameWords(a,b){
+  const bare=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  return bare(a)===bare(b);
 }
 
 /* Splits a server-sent event stream into its messages. */
@@ -53,7 +59,7 @@ function isGoodbye(said){
   return /^(ok(ay)?,? )?(thanks?( you)?,? (jarvis,? )?)?(that'?s (all|it)( for now)?|never ?mind|stop( listening)?|good ?bye|bye|good ?night)(,? (thanks?( you)?,? )?jarvis)?[.!]?$/i.test(said.trim().replace(/’/g,"'"));
 }
 
-if(typeof module==='object'&&module.exports){module.exports={sentences,firstWords,patience,events,pickVoice,isGoodbye};return;}
+if(typeof module==='object'&&module.exports){module.exports={sentences,firstWords,patience,sameWords,events,pickVoice,isGoodbye};return;}
 
 const STALE=10*60*1000, QUIET=2;
 const RATE=1.25;  // for the browser's voice; its normal pace drags
@@ -61,7 +67,7 @@ const LABEL={listening:'Listening',thinking:'Thinking',speaking:'Speaking'};
 const $=id=>document.getElementById(id);
 let config={url:'',key:'',hotkey:'the key'};
 let state,rec=null,quiet=0,turn=0,history=[],lastAt=0,lost='',busy=Promise.resolve(),speaking=[],replyOver=true,hideT=null;
-let opening='',openingAt=0,times=null;
+let opening='',openingAt=0,times=null,draft=null;
 
 function set(s,label){
   state=s;clearTimeout(hideT);
@@ -145,7 +151,7 @@ function listen(){
   stopListening();
   if(!SR){set('idle','This browser can’t listen. Type below instead');return;}
   const r=rec=new SR();
-  let heard='',failed='',pause=null,lastWord=0;
+  let heard='',failed='',pause=null,early=null,lastWord=0;
   // The browser waits a good while after the last word. This doesn't.
   const enough=()=>{
     if(rec!==r||!heard)return;
@@ -155,16 +161,19 @@ function listen(){
   };
   r.lang='en-US';r.interimResults=true;r.continuous=false;
   r.onresult=e=>{
-    const now=[...e.results].map(x=>x[0].transcript).join(' ').trim(),same=now===heard;
+    const now=[...e.results].map(x=>x[0].transcript).join(' ').trim(),same=sameWords(now,heard);
     heard=now;$('you').textContent=heard;
     if(same&&pause)return;
     lastWord=Date.now();
+    // Start on an answer after a short silence. Going on talking throws it away.
+    dropDraft();clearTimeout(early);
+    if(patience(heard)<1000)early=setTimeout(()=>{if(rec===r)startDraft(heard);},350);
     clearTimeout(pause);pause=setTimeout(enough,patience(heard));
   };
   r.onerror=e=>{failed=e.error;};
   // The browser decides when a sentence is finished, and ends here.
   r.onend=()=>{
-    clearTimeout(pause);
+    clearTimeout(pause);clearTimeout(early);
     if(rec!==r)return;
     if(heard){enough();return;}
     rec=null;
@@ -191,7 +200,7 @@ function stopListening(){const r=rec;rec=null;if(r)try{r.abort();}catch(e){}}
 
 /* One key does it all: talk, stop listening, or interrupt. */
 function press(){
-  if(state==='listening'){stopListening();set('idle');return;}
+  if(state==='listening'){stopListening();dropDraft();set('idle');return;}
   turn++;replyOver=true;quiet=0;hush();listen();warm();
 }
 
@@ -206,6 +215,20 @@ function ask(said){
   // saving something and has to stay part of the conversation.
   busy=busy.then(()=>run(said,mine));
 }
+function send(said,isDraft,signal){
+  return fetch(config.url,{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},
+    body:JSON.stringify({messages:history,said:lost+said,draft:isDraft||undefined,opening:history.length||Date.now()-openingAt>240000?undefined:opening||undefined})});
+}
+/* An answer begun before it's certain that you have finished. It can only talk,
+   so throwing it away leaves nothing behind. */
+function startDraft(said){
+  if(draft||!replyOver||!config.key||isGoodbye(said))return;
+  if(Date.now()-lastAt>STALE)history=[];
+  const stop=new AbortController();
+  draft={said,stop,base:history,res:send(said,true,stop.signal)};
+  draft.res.catch(()=>{});
+}
+function dropDraft(){if(draft){draft.stop.abort();draft=null;}}
 async function run(said,mine){
   const here=()=>mine===turn;
   const saved=[];
@@ -227,20 +250,33 @@ async function run(said,mine){
     if(ready.length>=enough)flush();else hold=setTimeout(flush,wait);
   };
   let begun=false;
-  if(Date.now()-lastAt>STALE)history=[];
+  const begunEarly=draft;draft=null;
+  if(Date.now()-lastAt>STALE&&!(begunEarly&&begunEarly.base===history))history=[];
   try{
     if(!config.key||!config.url)await setup();
-    const res=await fetch(config.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},
-      body:JSON.stringify({messages:history,said:lost+said,opening:history.length||Date.now()-openingAt>240000?undefined:opening||undefined})});
+    let res=null;
+    if(begunEarly){
+      if(begunEarly.base===history&&sameWords(begunEarly.said,said))res=await begunEarly.res.catch(()=>null);
+      else begunEarly.stop.abort();
+      if(res&&!res.ok)res=null;
+    }
+    const early=!!res;
+    if(!res)res=await send(said);
     if(!res.ok){
       if(res.status===413)history=[];
       problem=((await res.json().catch(()=>null))||{}).error||'I can’t reach my brain right now.';
     }else{
-      const reader=res.body.getReader(),dec=new TextDecoder();
-      let raw='';
+      let reader=res.body.getReader(),dec=new TextDecoder(),raw='',again=false;
       for(;;){
         const part=await reader.read();
-        if(part.done)break;
+        if(part.done){
+          if(!again)break;
+          again=false;raw='';dec=new TextDecoder();
+          res=await send(said);
+          if(!res.ok){problem='I can’t reach my brain right now.';break;}
+          reader=res.body.getReader();
+          continue;
+        }
         const ev=events(raw+dec.decode(part.value,{stream:true}));raw=ev.rest;
         for(const d of ev.done){
           if(d.text){
@@ -253,6 +289,8 @@ async function run(said,mine){
             }
             if(begun||!config.speech){const s=sentences(buf);buf=s.rest;hear(s.done);}
           }
+          // It needs to save something, which only a real request may do.
+          if(d.redo&&early){again=true;text=buf='';begun=false;clearTimeout(hold);ready='';if(here()&&speaking.length){hush();set('thinking');}}
           if(d.saved)saved.push(d.saved);
           if(d.append){history=history.concat(d.append);finished=true;lost='';}
           if(d.error)problem=d.error;

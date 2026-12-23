@@ -11,6 +11,10 @@
    speaking: it reads Terrain, has Claude read it too, and returns {opening} to
    send back with the first words, so that the answer starts sooner.
 
+   With {draft: true} it answers before it is certain that the owner has finished
+   talking, so it does nothing but talk. If a tool is needed it says {redo} and
+   the laptop asks again for real.
+
    The iPhone Shortcut sends only {said}, with the phone's own key, and gets the
    answer as plain text to speak. An empty answer means the conversation is over.
    Its conversation is kept in claude_voice_chat, because a Shortcut can't.
@@ -84,7 +88,7 @@ async function warm(set: Settings) {
   return opening;
 }
 
-async function converse(set: Settings, history: Message[], said: string, send: (v: Message) => void, signal: AbortSignal, phone = false, opening = '') {
+async function converse(set: Settings, history: Message[], said: string, send: (v: Message) => void, signal: AbortSignal, phone = false, opening = '', draft = false) {
   const began = Date.now();
   let first = 0;
   const append: Message[] = [];
@@ -115,6 +119,7 @@ async function converse(set: Settings, history: Message[], said: string, send: (
     }
     // Any other ending may hold half-written requests, so none of them are run.
     if (reply.stop_reason !== 'tool_use') return send({ error: 'I lost my train of thought. Say that again?' });
+    if (draft) return send({ redo: true });
     append.push({ role: 'assistant', content: reply.content });
     const results = [];
     for (const b of reply.content) {
@@ -181,7 +186,7 @@ Deno.serve(async (req: Request) => {
 
   const raw = await req.text();
   if (raw.length > MAX_CHARS) return say(413, 'This conversation is full. Start a new one.');
-  let body: { messages?: Message[]; said?: string; warm?: boolean; opening?: string };
+  let body: { messages?: Message[]; said?: string; warm?: boolean; opening?: string; draft?: boolean };
   try { body = JSON.parse(raw); } catch { return say(400, 'Not a valid request'); }
   const history = body?.messages ?? [], said = typeof body?.said === 'string' ? body.said.trim().slice(0, 4000) : '';
   if (phone) return new Response(await phoneTurn(set, said, req.signal), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -197,7 +202,7 @@ Deno.serve(async (req: Request) => {
     async start(out) {
       const send = (v: unknown) => { if (!stop.signal.aborted) out.enqueue(enc.encode(`data: ${JSON.stringify(v)}\n\n`)); };
       try {
-        await converse(set, history, said, send, stop.signal, false, typeof body.opening === 'string' ? body.opening : '');
+        await converse(set, history, said, send, stop.signal, false, typeof body.opening === 'string' ? body.opening : '', body.draft === true);
       } catch (e) {
         send({ error: explain(e) });
       }
