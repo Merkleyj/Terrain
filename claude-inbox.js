@@ -18,7 +18,11 @@
    you did, something you ate, a run, a workout, answers to the weekly review. Those only ever add to what is there.
    money.update carries a short summary from Black Ink. It replaces the summary
    before it, never anything you entered.
-   Nothing here can delete anything, complete a to-do or undo a tick.
+   Four requests go further, and are only for something you asked for by name:
+   todo.done checks one off, todo.remove, goal.step.remove and big3.remove take
+   one out. Each must repeat the item's own words, so a wrong id cannot hit the
+   wrong item. The last deleted to-dos and steps are kept in state.claudeRemoved.
+   Nothing here can undo a tick or delete anything else.
 */
 (function(root,factory){
   if(typeof module==='object'&&module.exports)module.exports=factory();
@@ -26,7 +30,7 @@
 })(typeof self!=='undefined'?self:this,function(){
 'use strict';
 
-var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5, MAX_ALERTS=5, MAX_ROWS=40, MAX_TREND=60;
+var MAX_LEDGER=500, MAX_TEXT=300, MAX_NOTE=6000, MAX_LINKS=5, MAX_ALERTS=5, MAX_ROWS=40, MAX_TREND=60, MAX_REMOVED=20;
 var PRIORITY=['high','med','low'], EST=['5','15','30','60','90'];
 var ACCOUNT=['checking','savings','cash'];
 var MEAL=['breakfast','lunch','dinner','snack','other'];
@@ -91,12 +95,19 @@ function linked(list,id,what){
 function area(s,id){ return byId(s.areas,id)?id:''; }
 
 /* A to-do, or a task inside a project. Both keep Claude's note the same way. */
-function openTodo(s,id){
+function anyTodo(s,id){
   var t=byId(s.todos,id);
   (s.projects||[]).forEach(function(p){ t=t||byId(p.tasks,id); });
-  if(!t)reject('That to-do no longer exists');
+  return t||reject('That to-do no longer exists');
+}
+function openTodo(s,id){
+  var t=anyTodo(s,id);
   if(t.done||t.status==='done')reject('That to-do is already done');
   return t;
+}
+function named(x,text){ if(!same(x.text,str(text,1e6)))reject('That is not what the item says'); return x; }
+function keepRemoved(s,x,from,today){
+  s.claudeRemoved=(s.claudeRemoved||[]).concat({at:today,from:from,item:x}).slice(-MAX_REMOVED);
 }
 function mark(t,p,today){
   var c=t.claude=Object.assign({},t.claude);
@@ -138,6 +149,25 @@ var OPS={
     if(!str(p.note,MAX_NOTE)&&!links(p.links).length)reject('Empty result');
     mark(t,{role:p.role,note:p.note||'',links:p.links||[]},today).ready=true;
   },
+  /* The app's own complete() is used, so a repeating to-do moves on to its next
+     date just as when you check it off. */
+  'todo.done':function(s,p,id,today,app){
+    var t=named(openTodo(s,p.todoId),p.text);
+    if(byId(s.todos,t.id)){
+      if(!app.complete)reject('Terrain cannot check that off here');
+      app.complete(t);
+    }else{ t.status='done';t.completedAt=today; }
+  },
+  'todo.remove':function(s,p,id,today){
+    var t=named(anyTodo(s,p.todoId),p.text);
+    var keep=function(x){return x!==t;},from='';
+    s.todos=s.todos.filter(keep);
+    (s.projects||[]).forEach(function(pr){
+      if((pr.tasks||[]).indexOf(t)<0)return;
+      pr.tasks=pr.tasks.filter(keep);from=pr.id;
+    });
+    keepRemoved(s,t,from,today);
+  },
   'goal.add':function(s,p,id,today){
     var title=str(p.title,MAX_TEXT)||reject('No title');
     var steps=(Array.isArray(p.steps)?p.steps:[]).map(function(x){
@@ -160,6 +190,12 @@ var OPS={
     }
     var text=str(p.text,MAX_TEXT)||reject('No text');
     (g.steps=g.steps||[]).push({id:id,text:text,due:date(p.due),done:false,claude:true});
+  },
+  'goal.step.remove':function(s,p,id,today){
+    var g=byId(s.goals,p.goalId)||reject('That goal no longer exists');
+    var st=named(byId(g.steps,p.stepId)||reject('That step no longer exists'),p.text);
+    g.steps=g.steps.filter(function(x){return x!==st;});
+    keepRemoved(s,st,g.id,today);
   },
   /* Fills the empty places in a day's Big 3. What you wrote yourself stays, and
      if they do not all fit none are added, so nothing is dropped silently. */
@@ -186,6 +222,20 @@ var OPS={
     var it=((b&&b.items)||[]).find(function(x){return p.itemId?x.id===p.itemId:same(x.text,p.text||'');});
     if(!it)reject('That is not in the Big 3 for that day');
     it.done=true;
+  },
+  /* Takes one item out of a day's Big 3, when you ask for that. With "with", a
+     new item takes its place, in one step, so a swap never needs a free place. */
+  'big3.remove':function(s,p,id,today){
+    var day=needDate(p.date);
+    if(day<today)reject('That day has passed');
+    var items=(s.big3&&s.big3[day]&&s.big3[day].items)||[];
+    var at=items.findIndex(function(x){return p.itemId?x.id===p.itemId:same(x.text,p.text||'');});
+    if(at<0)reject('That is not in the Big 3 for that day');
+    var next=str(p.with,MAX_TEXT);
+    if(has(p,'with')&&!next)reject('Nothing to put in its place');
+    if(next&&items.some(function(x){return same(x.text,next);}))reject('That is already in the Big 3 for that day');
+    s.big3[day].items=items.filter(function(x,i){return i!==at||next;})
+      .map(function(x,i){return i===at&&next?{id:id,text:next,done:false}:x;});
   },
   'habit.log':function(s,p,id,today){
     var h=byId(s.habits,p.habitId)||reject('That habit no longer exists');
@@ -293,8 +343,9 @@ function appliedIds(s){ return s&&Array.isArray(s.claudeOps)?s.claudeOps.slice()
 
 /* Applies ops in order, mutating state. Returns
    {applied:[id], already:[id], rejected:[{id,note}]}. Already-applied ids are
-   skipped, so a redelivered request is harmless. */
-function apply(state,ops,today){
+   skipped, so a redelivered request is harmless. app holds what only the page
+   can do: complete(todo), its own way of checking one off. */
+function apply(state,ops,today,app){
   var out={applied:[],already:[],rejected:[]};
   var done=ledger(state);
   ops.slice().sort(function(a,b){return a.seq-b.seq;}).forEach(function(o){
@@ -302,7 +353,7 @@ function apply(state,ops,today){
     var fn=has(OPS,o.op)?OPS[o.op]:null;
     try{
       if(!fn)reject('Terrain does not know how to do that yet');
-      fn(state,o.payload||{},'c_'+o.id,today);
+      fn(state,o.payload||{},'c_'+o.id,today,app||{});
       done.push(o.id);
       out.applied.push(o.id);
     }catch(e){
