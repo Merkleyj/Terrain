@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
-import { snapshot, system, toOp, TOOLS, localNow } from '../supabase/functions/voice/core.js';
+import { snapshot, system, toOp, TOOLS, localNow, isGoodbye, phoneKey } from '../supabase/functions/voice/core.js';
 const require = createRequire(import.meta.url);
 const Voice = require('../laptop/web/voice.js'), Inbox = require('../claude-inbox.js');
 
@@ -64,9 +64,14 @@ test('a handoff is checked like everything else', () => {
   assert.ok(system('Sam').includes('Sam'));
 });
 
+test('the phone key survives being typed by hand', () => {
+  assert.strictEqual(phoneKey('K7mq-2hxp 9abc\n'), 'k7mq2hxp9abc');
+  assert.ok(system('Sam', true).includes('iPhone') && !system('Sam').includes('iPhone'));
+});
+
 test('knows a goodbye from a request', () => {
-  for (const s of ["That's all", 'Thanks Jarvis that’s it', 'thank you, that\'s all, Jarvis.', 'Goodbye Jarvis', 'stop', 'Good night']) assert.ok(Voice.isGoodbye(s), s);
-  for (const s of ['Stop my gym reminders', "That's all wrong", 'Thanks, what is next?', 'Say goodbye to Sam']) assert.ok(!Voice.isGoodbye(s), s);
+  for (const s of ["That's all", 'Thanks Jarvis that’s it', 'thank you, that\'s all, Jarvis.', 'Goodbye Jarvis', 'stop', 'Good night']) assert.ok(Voice.isGoodbye(s) && isGoodbye(s), s);
+  for (const s of ['Stop my gym reminders', "That's all wrong", 'Thanks, what is next?', 'Say goodbye to Sam']) assert.ok(!Voice.isGoodbye(s) && !isGoodbye(s), s);
 });
 
 test('speaks whole sentences as they arrive', () => {

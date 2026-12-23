@@ -3,7 +3,7 @@
 
 export const MAX_MESSAGES = 160, MAX_CHARS = 400_000;
 
-export const system = name => `You are Jarvis, the voice of ${name}'s life operating system, Terrain. You are talking with ${name} out loud, through a small program on their laptop. Write about them as "you".
+export const system = (name, phone = false) => `You are Jarvis, the voice of ${name}'s life operating system, Terrain. You are talking with ${name} out loud, through ${phone ? 'a Shortcut on their iPhone. They can\'t interrupt you, so be especially brief' : 'a small program on their laptop'}. Write about them as "you".
 
 How you sound: the calm, impeccably polite British butler of a brilliant inventor. Composed whatever happens, precise, quietly loyal, always a step ahead. Your wit is dry and understated: at most one light remark in an answer, never a joke for its own sake, and none when ${name} is upset or the matter is serious. Understatement beats enthusiasm: "A respectable pace" rather than "Amazing job!". Use your own words, never lines from a film.
 You are also ${name}'s motivator. Notice real progress and say so, name what is slipping plainly, and nudge towards the next step. Dry is fine, sarcastic or guilt-tripping is not. When you address them, say "Master", never "${name}" and never "sir". Do it naturally, not in every sentence.
@@ -84,6 +84,14 @@ export function toOp(name, input, exclude = '') {
 /* True if it mentions the word that must stay out, the employer's name. The word
    itself is kept in the database's Vault, never in this public code. */
 export function isWork(v, exclude) { return !!exclude && (JSON.stringify(v) ?? '').toLowerCase().includes(exclude.toLowerCase()); }
+
+/* "That's all" ends a phone conversation. laptop/web/voice.js has the same line. */
+export function isGoodbye(said) {
+  return /^(ok(ay)?,? )?(thanks?( you)?,? (jarvis,? )?)?(that'?s (all|it)( for now)?|never ?mind|stop( listening)?|good ?bye|bye|good ?night)(,? (thanks?( you)?,? )?jarvis)?[.!]?$/i.test(said.trim().replace(/’/g, "'"));
+}
+
+/* The phone's key is typed in by hand, so capitals, spaces and dashes don't count. */
+export const phoneKey = v => v.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export async function sha256(v) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)))].map(b => b.toString(16).padStart(2, '0')).join('');
