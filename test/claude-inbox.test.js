@@ -111,6 +111,24 @@ test('Big 3: fills empty places, keeps yours, skips repeats, never overfills',()
   assert.strictEqual(JSON.stringify(s.big3),before,'a refusal leaves no empty day behind');
 });
 
+test('Big 3: takes out or swaps only the item named, today or later',()=>{
+  const s=base(),day=()=>s.big3[DAY];
+  s.big3={[DAY]:{items:[{id:'x',text:'Run',done:true},{id:'y',text:'Call bank',done:false},{id:'z',text:'Read',done:false}],next:'Start here'},
+    '2030-01-14':{items:[{id:'p',text:'Past',done:false}],next:''}};
+  let r=apply(s,[op('a','big3.remove',{date:DAY,text:' call BANK ',with:'Plan trip'})],DAY);
+  assert.deepStrictEqual(r.applied,['a']);
+  assert.deepStrictEqual(day().items.map(i=>[i.text,i.done]),[['Run',true],['Plan trip',false],['Read',false]],'a swap works on a full day and keeps the order');
+  r=apply(s,[op('b','big3.remove',{date:DAY,itemId:'z'}),op('c','big3.add',{date:DAY,items:['New']})],DAY);
+  assert.deepStrictEqual(r.applied,['b','c'],'the freed place can be filled');
+  assert.deepStrictEqual(day().items.map(i=>i.text),['Run','Plan trip','New']);
+  const before=JSON.stringify(s.big3);
+  r=apply(s,[op('d','big3.remove',{date:DAY,text:'Gone'}),op('e','big3.remove',{date:DAY}),op('f','big3.remove',{date:'2030-01-14',text:'Past'}),
+    op('g','big3.remove',{date:DAY,text:'Run',with:'new'}),op('h','big3.remove',{date:DAY,text:'Run',with:' '}),
+    op('i','big3.remove',{date:'2030-01-20',text:'Run'}),op('j','big3.remove',{text:'Run'})],DAY);
+  assert.strictEqual(r.rejected.length,7);
+  assert.strictEqual(JSON.stringify(s.big3),before);
+});
+
 test('Big 3 and habits can be ticked for today or earlier, and never unticked',()=>{
   const s=base();s.habits=[{id:'h1',name:'Read'}];s.habitLog={};s.big3={[DAY]:{items:[{id:'x',text:'Run',done:false}],next:''}};
   const r=apply(s,[op('a','big3.done',{date:DAY,text:'run'}),op('b','habit.log',{habitId:'h1',date:DAY}),op('c','habit.log',{habitId:'h1',date:'2030-01-14',done:false}),

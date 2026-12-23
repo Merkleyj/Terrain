@@ -18,7 +18,9 @@
    you did, something you ate, a run, a workout, answers to the weekly review. Those only ever add to what is there.
    money.update carries a short summary from Black Ink. It replaces the summary
    before it, never anything you entered.
-   Nothing here can delete anything, complete a to-do or undo a tick.
+   big3.remove is the one request that takes something out: an item in today's or
+   a later Big 3, when you ask for it. Nothing else here can delete anything,
+   complete a to-do or undo a tick.
 */
 (function(root,factory){
   if(typeof module==='object'&&module.exports)module.exports=factory();
@@ -186,6 +188,20 @@ var OPS={
     var it=((b&&b.items)||[]).find(function(x){return p.itemId?x.id===p.itemId:same(x.text,p.text||'');});
     if(!it)reject('That is not in the Big 3 for that day');
     it.done=true;
+  },
+  /* Takes one item out of a day's Big 3, when you ask for that. With "with", a
+     new item takes its place, in one step, so a swap never needs a free place. */
+  'big3.remove':function(s,p,id,today){
+    var day=needDate(p.date);
+    if(day<today)reject('That day has passed');
+    var items=(s.big3&&s.big3[day]&&s.big3[day].items)||[];
+    var at=items.findIndex(function(x){return p.itemId?x.id===p.itemId:same(x.text,p.text||'');});
+    if(at<0)reject('That is not in the Big 3 for that day');
+    var next=str(p.with,MAX_TEXT);
+    if(has(p,'with')&&!next)reject('Nothing to put in its place');
+    if(next&&items.some(function(x){return same(x.text,next);}))reject('That is already in the Big 3 for that day');
+    s.big3[day].items=items.filter(function(x,i){return i!==at||next;})
+      .map(function(x,i){return i===at&&next?{id:id,text:next,done:false}:x;});
   },
   'habit.log':function(s,p,id,today){
     var h=byId(s.habits,p.habitId)||reject('That habit no longer exists');
