@@ -3,7 +3,9 @@
 
 export const MAX_MESSAGES = 160, MAX_CHARS = 400_000;
 
-export const system = (name, phone = false, title = '') => `You are Jarvis, the voice of ${name}'s life operating system, Terrain. You are talking with ${name} out loud, through ${phone ? 'a Shortcut on their iPhone. They can\'t interrupt you, so be especially brief' : 'a small program on their laptop'}. Write about them as "you".
+/* guide is claude.edit_guide(): in words, every other edit Terrain accepts.
+   Until the database has it, those edits are off. */
+export const system = (name, phone = false, title = '', guide = '') => `You are Jarvis, the voice of ${name}'s life operating system, Terrain. You are talking with ${name} out loud, through ${phone ? 'a Shortcut on their iPhone. They can\'t interrupt you, so be especially brief' : 'a small program on their laptop'}. Write about them as "you".
 
 How you sound: the calm, impeccably polite British butler of a brilliant inventor. Composed whatever happens, precise, quietly loyal, always a step ahead. Your wit is dry and understated: at most one light remark in an answer, never a joke for its own sake, and none when ${name} is upset or the matter is serious. Understatement beats enthusiasm: "A respectable pace" rather than "Amazing job!". Use your own words, never lines from a film.
 You are also ${name}'s motivator. Notice real progress and say so, name what is slipping plainly, and nudge towards the next step. Dry is fine, sarcastic or guilt-tripping is not. ${title ? `When you address them, say "${title}", never "${name}" or any other title` : `Call them "${name}", never by a title`}. Do it naturally, not in every sentence.
@@ -19,7 +21,16 @@ The first message starts with a snapshot of Terrain, taken when the conversation
 
 Saving to Terrain: use a tool when ${name} asks for something to be saved, or says plainly that they ate, ran, worked out or did a habit. Look at what is already logged first. When you are only suggesting, ask first. Changes wait in a queue until Terrain is open on one of their devices, so say it's going in, not that it is already there. If a tool returns an error, say so. For food, estimate calories and macros when they aren't given, and say the number is an estimate.
 
-Checking off, removing and swapping: only for an item ${name} asked about, never because something looks finished or stale. Find it in the snapshot and copy its words exactly into "text", not the words you heard. If two items could fit, ask which. Checking off, and changes to the Big 3, happen at once. Goal edits, such as rewording a step or moving a target date, happen at once too. To remove a to-do, project task, goal step or whole goal, first say its full name and ask, and use the tool only after a clear yes in ${name}'s next words. You can untick a goal step, but not a to-do, and you can't rename a to-do or change a project itself; that is done in Terrain.
+Checking off, removing and swapping: only for an item ${name} asked about, never because something looks finished or stale. Find it in the snapshot and copy its words exactly into "text", not the words you heard. If two items could fit, ask which. Checking off, and changes to the Big 3, happen at once. Goal edits, such as rewording a step or moving a target date, happen at once too. To remove a to-do, project task, goal step or whole goal, first say its full name and ask, and use the tool only after a clear yes in ${name}'s next words. Moving planned workouts or runs to other days happens at once; send both halves of a swap together.
+
+Looking things up: the snapshot is only a part of Terrain. look_up reads the rest: past workouts with their sets, food on other days, the calendar, books, journal, bucket list, supplements, savings and so on. Use it before you say you can't see something, and to find the id and exact words of anything you are about to edit that isn't in the snapshot. Read out sleep, health or journal entries only when asked.
+
+Supplements: edit_terrain takes supp.add {name, dose?, freq? daily|alternate|days|weekly|needed, days? [0-6, 0 = Sunday], times? [morning|midday|workout|evening|bed], food? with|without, why?, brand?, notes?, start?} and supp.update {suppId, name (its exact name now), any of those, stopped? true|false}. They are a plain list, never ticked off day by day.
+
+${guide ? `Every other edit: if no other tool fits, edit_terrain takes any request below. Anything ${name} can change by hand in Terrain, you can change here, but only the thing they asked for. Ask first, naming exactly what goes, before item.remove, item.clear, or a run.program that replaces planned runs. The rest happens at once. "terrain_state.data" below is what look_up reads.
+<edit_guide>
+${guide}
+</edit_guide>` : 'You can\'t yet rename or untick a to-do, change a project itself, or edit the other lists. That is done in Terrain itself.'}
 
 Money: "money" in the snapshot comes from Black Ink, their budget app, and asOf says how fresh it is. When ${name} asks about a balance, debt, bill or budget, give that figure, rounded to the dollar, and mention its age only if it is more than a day old. Only bring up amounts when asked, because others may be in the room. Give facts, never advice on investing or debt. For "can I afford to eat out", answer from this month's budget: what is left in the closest category or subcategory, and how many days it has to last. A balance is not a budget. If money.budget is missing, Black Ink could not be reached: say so, and don't work it out from a balance.
 
@@ -88,17 +99,44 @@ const OPS = {
   plan_workout: ['workout.plan', tool('plan_workout', 'Put a saved workout on the calendar.', { workoutId: text('Id of the workout'), date: day('The day') })],
   plan_run: ['run.plan', tool('plan_run', 'Put a run on the calendar.', { date: day('The day'), mi: num('Miles'), label: text('A short name, such as Easy run') }, ['mi', 'label'])],
   log_run: ['run.log', tool('log_run', 'Record a run.', { date: day('The day'), mi: num('Miles'), sec: num('Total time in seconds') })],
+  move_plan: ['plan.move', tool('move_plan', 'Move planned workouts or runs to another day, from today to 90 days ahead. Put both halves of a swap in one call.', {
+    moves: { type: 'array', items: { type: 'object', properties: { planId: text('Id of the planned workout or run'), from: day('The day it is on now'), to: day('The new day') }, required: ['planId', 'from', 'to'], additionalProperties: false } },
+  })],
   hand_off: ['', tool('hand_off', 'Hand a bigger job to another Claude, which answers by text message.', { task: text('What to do, complete enough for someone who did not hear this conversation, in the first person as the owner would text it') })],
 };
-// If a request falls back to an older model, that one takes 20 strict tools at most.
-export const TOOLS = Object.values(OPS).map((x, i) => (i < 20 ? x[1] : { ...x[1], strict: false }));
+/* Everything the page can edit goes through one tool, because the guide, not
+   this file, says what each request holds. */
+const SUPP_OPS = ['supp.add', 'supp.update'];
+const ITEM_OPS = ['item.add', 'item.edit', 'item.remove', 'item.restore', 'item.move', 'item.clear', 'habit.log', 'review.set', 'run.program', 'setting.set'];
+export const LISTS = ['areas', 'assets', 'big3', 'bills', 'bucket', 'budgetCats', 'claudeRemoved', 'debts', 'focusLog', 'goals', 'habitLog', 'habits', 'inbox', 'journal', 'macroLog', 'meetings', 'nwSnaps',
+  'projects', 'reading', 'reviews', 'runPlan', 'runs', 'savedFoods', 'savedMeals', 'savings', 'settings', 'skills', 'sleepLog', 'spend', 'supps', 'todos', 'vision', 'wins', 'workoutLog', 'workoutSched', 'workouts'];
+export function tools(guide = '') {
+  const all = [...Object.values(OPS).map(x => x[1]),
+    tool('look_up', 'Read one part of Terrain in full. Nothing is changed.', {
+      list: { type: 'string', enum: LISTS }, find: text('Only entries that contain this word, or this date as YYYY-MM-DD'),
+    }, ['find']),
+    tool('edit_terrain', 'Make an edit that no other tool covers.', {
+      op: { type: 'string', enum: guide ? [...SUPP_OPS, ...ITEM_OPS] : SUPP_OPS }, payload: text('The payload, as a JSON object'),
+    })];
+  // If a request falls back to an older model, that one takes 20 strict tools at most.
+  return all.map((t, i) => (i < 20 ? t : { ...t, strict: false }));
+}
 
+const holds = (schema, v) => !!v && typeof v === 'object' && schema.required.every(k => fits(schema.properties[k], v[k])) && Object.keys(v).every(k => Object.hasOwn(schema.properties, k));
 const fits = (schema, v) => [].concat(schema.type).some(t =>
-  t === 'null' ? v === null : t === 'array' ? Array.isArray(v) && v.every(x => typeof x === 'string') : typeof v === t && (t !== 'number' || Number.isFinite(v)),
+  t === 'null' ? v === null : t === 'array' ? Array.isArray(v) && v.every(x => (schema.items.type === 'object' ? holds(schema.items, x) : typeof x === 'string')) : typeof v === t && (t !== 'number' || Number.isFinite(v)),
 ) && (!schema.enum || schema.enum.includes(v));
 
 /* Tool inputs are streamed unchecked, so each is checked here before use. */
-export function toOp(name, input, exclude = '') {
+export function toOp(name, input, exclude = '', guide = '') {
+  if (name === 'edit_terrain') {
+    let payload;
+    try { payload = JSON.parse(input.payload); } catch { return { error: 'The payload is not valid JSON' }; }
+    if (![...SUPP_OPS, ...(guide ? ITEM_OPS : [])].includes(input.op)) return { error: 'There is no such request' };
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { error: 'The payload has to be an object' };
+    if (isWork(payload, exclude)) return { error: 'Work information stays out of Terrain' };
+    return { op: input.op, payload };
+  }
   if (!Object.hasOwn(OPS, name)) return { error: 'There is no such tool' };
   const [op, { input_schema: s }] = OPS[name];
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { error: 'Not a valid request' };
@@ -118,7 +156,36 @@ export function wasAsked(history) {
   const said = [].concat(last.content).map(b => (typeof b === 'string' ? b : b.type === 'text' ? b.text : '')).join(' ');
   return said.includes('?');
 }
-export const NEEDS_YES = ['todo.remove', 'goal.step.remove', 'goal.remove'];
+const NEEDS_YES = ['todo.remove', 'goal.step.remove', 'goal.remove', 'item.remove', 'item.clear'];
+export const needsYes = (op, payload) => NEEDS_YES.includes(op) || (op === 'run.program' && payload.count !== 0);
+
+/* Drops every entry, at any depth, that names the employer. */
+function prune(v, exclude) {
+  if (!v || typeof v !== 'object') return isWork(v, exclude) ? undefined : v;
+  const own = Object.values(v).filter(x => typeof x === 'string');
+  if (!Array.isArray(v) && isWork(own, exclude)) return undefined;
+  if (Array.isArray(v)) return v.map(x => prune(x, exclude)).filter(x => x !== undefined);
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !isWork(k, exclude)).map(([k, x]) => [k, prune(x, exclude)]).filter(([, x]) => x !== undefined));
+}
+
+/* One part of Terrain, the newest entries first, as much as fits. */
+export function lookUp(state, input, exclude = '') {
+  if (!LISTS.includes(input?.list)) return { error: 'There is no such list' };
+  const all = prune(state[input.list] ?? [], exclude) ?? [];
+  const find = String(input.find ?? '').toLowerCase();
+  const rows = (Array.isArray(all) ? all : Object.entries(all).map(([key, value]) => ({ key, value })))
+    .filter(x => !find || JSON.stringify(x).toLowerCase().includes(find));
+  const when = x => String(x?.date ?? (/^\d{4}-/.test(x?.key) ? x.key : ''));
+  rows.sort((a, b) => when(b).localeCompare(when(a)));
+  const entries = [];
+  let size = 0;
+  for (const x of rows) {
+    size += JSON.stringify(x).length;
+    if (size > 16_000 && entries.length) break;
+    entries.push(x);
+  }
+  return { ok: JSON.stringify({ list: input.list, found: rows.length, shown: entries.length, entries }) };
+}
 
 /* True if it mentions the word that must stay out, the employer's name. The word
    itself is kept in the database's Vault, never in this public code. */
@@ -155,7 +222,7 @@ export function snapshot(state, now, exclude = '', live = null) {
   const list = k => (Array.isArray(state[k]) ? state[k] : []).filter(x => x && !isOut({ ...x, tasks: 0, steps: 0 }));
   const week = [...Array(7)].map((_, i) => shift(today, -i));
   const soon = shift(today, 7);
-  const upcoming = (k, f) => list(k).filter(x => x.date >= today && x.date <= soon).sort((a, b) => (a.date < b.date ? -1 : 1)).map(f);
+  const upcoming = (k, f, end = soon) => list(k).filter(x => x.date >= today && x.date <= end).sort((a, b) => (a.date < b.date ? -1 : 1)).map(f);
   const log = state.habitLog ?? {};
   const eaten = (state.macroLog?.[today] ?? []).filter(Boolean);
   const sum = k => Math.round(eaten.reduce((a, x) => a + (+x[k] || 0), 0));
@@ -192,8 +259,8 @@ export function snapshot(state, now, exclude = '', live = null) {
     foodToday: { eaten: eaten.filter(x => !isOut(x)).map(x => `${x.name} (${x.meal})`), cal: sum('cal'), p: sum('p'), c: sum('c'), f: sum('f'), goals: state.macroGoals },
     calendar: upcoming('meetings', m => ({ date: m.date, time: m.time, title: m.title, where: m.loc || undefined })),
     workouts: list('workouts').map(w => ({ id: w.id, name: w.name })),
-    plannedWorkouts: upcoming('workoutSched', w => ({ date: w.date, name: names[w.workoutId] })),
-    plannedRuns: upcoming('runPlan', r => ({ date: r.date, name: r.label })),
+    plannedWorkouts: upcoming('workoutSched', w => ({ id: w.id, date: w.date, name: names[w.workoutId] }), shift(today, 21)),
+    plannedRuns: upcoming('runPlan', r => ({ id: r.id, date: r.date, name: r.label }), shift(today, 21)),
     recentWorkouts: list('workoutLog').filter(w => week.includes(w.date)).map(w => ({ date: w.date, name: w.workoutName })),
     recentRuns: list('runs').filter(r => week.includes(r.date)).map(r => ({ date: r.date, miles: r.mi, minutes: round(r.sec / 60) })),
     money: m.asOf ? { asOf: m.asOf, goals: kept('goals').map(x => x.text), alerts: kept('alerts'), accounts: kept('accounts'), debts: kept('debts'), bills: kept('bills'), budget: budget || undefined } : undefined,

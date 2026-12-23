@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
-import { snapshot, system, toOp, TOOLS, localNow, isGoodbye, phoneKey, wasAsked } from '../supabase/functions/voice/core.js';
+import { snapshot, system, toOp, tools, lookUp, needsYes, LISTS, localNow, isGoodbye, phoneKey, wasAsked } from '../supabase/functions/voice/core.js';
 const require = createRequire(import.meta.url);
 const Voice = require('../laptop/web/voice.js'), Inbox = require('../claude-inbox.js');
 
@@ -56,7 +56,7 @@ test('Terrain accepts every kind of request Jarvis can make', () => {
   const more = edits.map(([n, v], i) => { const r = toOp(n, v); assert.ok(!r.error, n + ': ' + r.error); return { id: n, seq: 200 + i, op: r.op, payload: r.payload }; });
   const got = Inbox.apply(s, more, TODAY, { complete: t => { t.done = true; } });
   assert.deepStrictEqual([got.applied, got.rejected], [edits.map(e => e[0]), []]);
-  assert.deepStrictEqual(TOOLS.map(t => t.name).sort(), [...ids, ...edits.map(e => e[0]), 'done_big3', 'hand_off'].sort());
+  assert.deepStrictEqual(tools().map(t => t.name).sort(), [...ids, ...edits.map(e => e[0]), 'done_big3', 'hand_off', 'move_plan', 'look_up', 'edit_terrain'].sort());
 });
 
 test('refuses requests that are malformed, unknown or about the employer', () => {
@@ -134,4 +134,36 @@ test('live money replaces the copy, and budgets say what is left', () => {
   assert.deepStrictEqual([m.asOf, m.accounts[0].value, m.debts.length], ['now', 11, 1]);
   assert.deepStrictEqual(m.budget.categories.map(x => [x.name, x.left, x.subs.length]), [['Food', 60, 1]]);
   assert.strictEqual(JSON.parse(snapshot({ money: { asOf: 'old' } }, new Date())).money.budget, undefined);
+});
+
+test('moves planned workouts and runs, and refuses half a move', () => {
+  const s = state(); s.workoutSched = [{ id: 'ws1', workoutId: 'w1', date: '2026-12-23' }]; s.runPlan = [{ id: 'r1', label: 'Easy run', date: '2026-12-24' }];
+  const r = toOp('move_plan', { moves: [{ planId: 'ws1', from: '2026-12-23', to: '2026-12-24' }, { planId: 'r1', from: '2026-12-24', to: '2026-12-23' }] });
+  assert.deepStrictEqual(Inbox.apply(s, [{ id: 'm', seq: 1, ...r }], TODAY).applied, ['m']);
+  assert.deepStrictEqual([s.workoutSched[0].date, s.runPlan[0].date], ['2026-12-24', '2026-12-23']);
+  assert.ok(toOp('move_plan', { moves: [{ planId: 'ws1', to: '2026-12-24' }] }).error && toOp('move_plan', { moves: ['x'] }).error);
+});
+
+test('other edits need the guide, and deletions need a question', () => {
+  const edit = (op, payload, guide) => toOp('edit_terrain', { op, payload: JSON.stringify(payload) }, 'acme', guide);
+  const supp = edit('supp.add', { name: 'Zinc' }), s = state();
+  assert.deepStrictEqual(Inbox.apply(s, [{ id: 'z', seq: 1, ...supp }], TODAY).applied, ['z']);
+  assert.ok(edit('item.edit', {}).error && !edit('item.edit', {}, 'guide').error);
+  assert.ok(edit('todo.add', { text: 'x' }, 'guide').error && edit('item.add', { set: { text: 'Acme' } }, 'guide').error);
+  assert.ok(toOp('edit_terrain', { op: 'supp.add', payload: '{' }).error && toOp('edit_terrain', { op: 'supp.add', payload: '[]' }).error && toOp('edit_terrain', null).error);
+  assert.ok(needsYes('item.remove', {}) && needsYes('item.clear', {}) && needsYes('run.program', { count: 3 }) && needsYes('run.program', {}) && !needsYes('run.program', { count: 0 }) && !needsYes('item.edit', {}));
+  const ops = g => tools(g).find(t => t.name === 'edit_terrain').input_schema.properties.op.enum;
+  assert.ok(!ops('').includes('item.remove') && ops('guide').includes('item.remove'));
+  assert.ok(system('A', false, '', 'GUIDE TEXT').includes('GUIDE TEXT') && !system('A').includes('edit_guide'));
+});
+
+test('looking up reads the newest first and never the employer', () => {
+  const s = { workoutLog: [{ date: '2026-12-01', workoutName: 'Pull' }, { date: '2026-12-20', workoutName: 'Push', sets: [{ note: 'Acme gym' }, { w: 5 }] }], macroLog: { '2026-12-19': [{ name: 'Rice' }], '2026-12-20': [{ name: 'Eggs' }] }, claudeOps: ['x'] };
+  const look = (list, find) => JSON.parse(lookUp(s, { list, find }, 'acme').ok);
+  assert.deepStrictEqual(look('workoutLog').entries, [{ date: '2026-12-20', workoutName: 'Push', sets: [{ w: 5 }] }, { date: '2026-12-01', workoutName: 'Pull' }]);
+  assert.deepStrictEqual(look('macroLog', '2026-12-19').entries.map(x => x.key), ['2026-12-19']);
+  assert.strictEqual(look('macroLog').entries[0].key, '2026-12-20');
+  assert.strictEqual(look('savings').found, 0);
+  assert.ok(lookUp(s, { list: 'claudeOps' }).error && lookUp(s, null).error);
+  assert.strictEqual(new Set(LISTS).size, LISTS.length);
 });

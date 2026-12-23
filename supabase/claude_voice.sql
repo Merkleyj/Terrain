@@ -4,11 +4,17 @@
 -- A second one, 'voice_money' = {url, apikey, key}, is optional: it lets Jarvis
 -- read balances and budgets from Black Ink, and nothing else there.
 create function public.claude_voice_settings() returns jsonb
-language sql stable security definer set search_path = '' as $$
-  select v.decrypted_secret::jsonb || coalesce((select jsonb_build_object('money', m.decrypted_secret::jsonb)
-    from vault.decrypted_secrets m where m.name = 'voice_money'), '{}')
-  from vault.decrypted_secrets v where v.name = 'voice';
-$$;
+language plpgsql stable security definer set search_path = '' as $$
+declare v_set jsonb; v_money jsonb; v_guide text;
+begin
+  select decrypted_secret::jsonb into v_set from vault.decrypted_secrets where name = 'voice';
+  select decrypted_secret::jsonb into v_money from vault.decrypted_secrets where name = 'voice_money';
+  -- Every other edit is on as soon as the database can describe it.
+  if to_regprocedure('claude.edit_guide()') is not null then
+    execute 'select claude.edit_guide()' into v_guide;
+  end if;
+  return v_set || jsonb_strip_nulls(jsonb_build_object('money', v_money, 'guide', v_guide));
+end $$;
 revoke all on function public.claude_voice_settings() from public, anon, authenticated;
 grant execute on function public.claude_voice_settings() to service_role;
 

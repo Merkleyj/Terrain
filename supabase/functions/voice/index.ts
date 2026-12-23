@@ -12,8 +12,8 @@
    send back with the first words, so that the answer starts sooner.
 
    With {draft: true} it answers before it is certain that the owner has finished
-   talking, so it does nothing but talk. If a tool is needed it says {redo} and
-   the laptop asks again for real.
+   talking, so it only reads and talks. If something has to be changed it says
+   {redo} and the laptop asks again for real.
 
    The iPhone Shortcut sends only {said}, with the phone's own key, and gets the
    answer as plain text to speak. An empty answer means the conversation is over.
@@ -24,11 +24,11 @@
    them by, and the word to leave out. See supabase/claude_voice.sql. */
 import { createClient } from '@supabase/supabase-js';
 import Anthropic from '@anthropic-ai/sdk';
-import { MAX_CHARS, MAX_MESSAGES, isGoodbye, NEEDS_YES, phoneKey, sha256, snapshot, system, TOOLS, toOp, wasAsked } from './core.js';
+import { MAX_CHARS, MAX_MESSAGES, isGoodbye, lookUp, needsYes, phoneKey, sha256, snapshot, system, toOp, tools, wasAsked } from './core.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
-const MAX_STEPS = 6, STALE = 10 * 60 * 1000;
+const MAX_STEPS = 8, STALE = 10 * 60 * 1000;
 const headers = {
   'Access-Control-Allow-Origin': 'http://localhost:47821',
   'Access-Control-Allow-Headers': 'authorization, content-type',
@@ -38,12 +38,16 @@ const headers = {
 
 // deno-lint-ignore no-explicit-any
 type Message = any;
-type Settings = { key_hash: string; phone_key_hash?: string; name: string; title?: string; exclude: string; money?: { url: string; apikey: string; key: string } };
+type Settings = { key_hash: string; phone_key_hash?: string; name: string; title?: string; exclude: string; guide?: string; money?: { url: string; apikey: string; key: string } };
 
-async function runTool(userId: string, name: string, input: unknown, exclude: string, asked: boolean) {
-  const r = toOp(name, input, exclude);
+async function runTool(userId: string, name: string, input: unknown, set: Settings, asked: boolean) {
+  if (name === 'look_up') {
+    const { data: row, error } = await db.from('terrain_state').select('data').limit(1).maybeSingle<Message>();
+    return error || !row ? { error: 'Could not read Terrain' } : lookUp(JSON.parse(row.data), input, set.exclude);
+  }
+  const r = toOp(name, input, set.exclude, set.guide);
   if (r.error) return { error: r.error };
-  if (NEEDS_YES.includes(r.op) && !asked) return { error: 'Not deleted. Say its full name and ask first, then wait for a yes.' };
+  if (needsYes(r.op, r.payload) && !asked) return { error: 'Not deleted. Say its full name and ask first, then wait for a yes.' };
   if (name === 'hand_off') {
     const { error } = await db.rpc('claude_voice_handoff', { p_task: r.payload.task });
     return error ? { error: 'Could not hand that off' } : { ok: 'Handed off. The answer will come by text.' };
@@ -92,7 +96,7 @@ const openingBlock = (text: string) => ({ type: 'text', text, cache_control: { t
 
 /* The parts of a request that decide whether Claude has already read it. */
 const request = (set: Settings, phone: boolean): Message => ({
-  model: 'claude-opus-5-6', system: system(set.name, phone, set.title), tools: TOOLS,
+  model: 'claude-opus-5-6', system: system(set.name, phone, set.title, set.guide), tools: tools(set.guide),
   output_config: { effort: 'low' }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
 });
 
@@ -136,14 +140,14 @@ async function converse(set: Settings, history: Message[], said: string, send: (
     }
     // Any other ending may hold half-written requests, so none of them are run.
     if (reply.stop_reason !== 'tool_use') return send({ error: 'I lost my train of thought. Say that again?' });
-    if (draft) return send({ redo: true });
+    if (draft && reply.content.some((b: Message) => b.type === 'tool_use' && b.name !== 'look_up')) return send({ redo: true });
     append.push({ role: 'assistant', content: reply.content });
     const results = [];
     for (const b of reply.content) {
       if (b.type !== 'tool_use') continue;
-      const out = await runTool(owner, b.name, b.input, set.exclude, wasAsked(history));
+      const out = await runTool(owner, b.name, b.input, set, wasAsked(history));
       results.push({ type: 'tool_result', tool_use_id: b.id, content: out.error ?? out.ok, is_error: !!out.error });
-      if (out.ok) send({ saved: b.name });
+      if (out.ok && b.name !== 'look_up') send({ saved: b.name });
     }
     append.push({ role: 'user', content: results });
     send({ text: ' ' });
