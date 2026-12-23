@@ -49,7 +49,10 @@ test('Terrain accepts every kind of request Jarvis can make', () => {
   const item = s.big3[TODAY].items[0].id, d = toOp('done_big3', { date: TODAY, itemId: item });
   assert.deepStrictEqual(Inbox.apply(s, [{ id: 'z', seq: 99, op: d.op, payload: d.payload }], TODAY).applied, ['z']);
   const edits = [['done_todo', { todoId: 't1', text: 'Later' }], ['remove_todo', { todoId: 'k1', text: 'Paint' }], ['remove_goal_step', { goalId: 'g1', stepId: 's3', text: 'Sign up' }],
-    ['remove_big3', { date: TODAY, text: 'Ship it', with: 'Rest' }]];
+    ['remove_big3', { date: TODAY, text: 'Ship it', with: 'Rest' }],
+    ['date_goal_step', { goalId: 'g1', stepId: 's2', due: '2027-01-02', expectDue: null }], ['reword_goal_step', { goalId: 'g1', stepId: 's2', text: 'Ask Acme for time off', newText: 'Book time off' }],
+    ['done_goal_step', { goalId: 'g1', stepId: 's2', text: 'Book time off' }], ['update_goal', { goalId: 'g1', title: 'Run a marathon', newTitle: 'Run a half', target: null }],
+    ['remove_goal', { goalId: 'g1', title: 'Run a half' }]];
   const more = edits.map(([n, v], i) => { const r = toOp(n, v); assert.ok(!r.error, n + ': ' + r.error); return { id: n, seq: 200 + i, op: r.op, payload: r.payload }; });
   const got = Inbox.apply(s, more, TODAY, { complete: t => { t.done = true; } });
   assert.deepStrictEqual([got.applied, got.rejected], [edits.map(e => e[0]), []]);

@@ -19,7 +19,7 @@ The first message starts with a snapshot of Terrain, taken when the conversation
 
 Saving to Terrain: use a tool when ${name} asks for something to be saved, or says plainly that they ate, ran, worked out or did a habit. Look at what is already logged first. When you are only suggesting, ask first. Changes wait in a queue until Terrain is open on one of their devices, so say it's going in, not that it is already there. If a tool returns an error, say so. For food, estimate calories and macros when they aren't given, and say the number is an estimate.
 
-Checking off, removing and swapping: only for an item ${name} asked about, never because something looks finished or stale. Find it in the snapshot and copy its words exactly into "text", not the words you heard. If two items could fit, ask which. Checking off, and changes to the Big 3, happen at once. To remove a to-do, project task or goal step, first say its full name and ask, and use the tool only after a clear yes in ${name}'s next words. You can't untick or rename anything, or delete a goal or project; that is done in Terrain itself.
+Checking off, removing and swapping: only for an item ${name} asked about, never because something looks finished or stale. Find it in the snapshot and copy its words exactly into "text", not the words you heard. If two items could fit, ask which. Checking off, and changes to the Big 3, happen at once. Goal edits, such as rewording a step or moving a target date, happen at once too. To remove a to-do, project task, goal step or whole goal, first say its full name and ask, and use the tool only after a clear yes in ${name}'s next words. You can untick a goal step, but not a to-do, and you can't rename a to-do or change a project itself; that is done in Terrain.
 
 Money: "money" in the snapshot comes from Black Ink, their budget app, and asOf says how fresh it is. When ${name} asks about a balance, debt, bill or budget, give that figure, rounded to the dollar, and mention its age only if it is more than a day old. Only bring up amounts when asked, because others may be in the room. Give facts, never advice on investing or debt. For "can I afford to eat out", answer from this month's budget: what is left in the closest category or subcategory, and how many days it has to last. A balance is not a budget. If money.budget is missing, Black Ink could not be reached: say so, and don't work it out from a balance.
 
@@ -29,6 +29,7 @@ Leave the work of ${name}'s employer out of this. If it comes up, don't save it 
 
 const text = d => ({ type: 'string', description: d });
 const day = d => ({ type: 'string', description: d + ', as YYYY-MM-DD' });
+const maybeDay = d => ({ type: ['string', 'null'], description: d + '. Dates as YYYY-MM-DD' });
 const num = d => ({ type: 'number', description: d });
 const tool = (name, description, properties, optional = []) => ({
   name, description, strict: true, eager_input_streaming: true,
@@ -62,6 +63,20 @@ const OPS = {
   remove_goal_step: ['goal.step.remove', tool('remove_goal_step', 'Delete a step of a goal. Only after you named it, asked, and heard yes.', {
     goalId: text('Id of the goal'), stepId: text('Id of the step'), text: text('Its exact words'),
   })],
+  date_goal_step: ['goal.step', tool('date_goal_step', 'Give an open goal step a due date, move it, or clear it.', {
+    goalId: text('Id of the goal'), stepId: text('Id of the step'), due: maybeDay('New due date, or null for none'), expectDue: maybeDay('Its due date in the snapshot, or null if it had none'),
+  })],
+  done_goal_step: ['goal.step.done', tool('done_goal_step', 'Check off a goal step, or untick it.', {
+    goalId: text('Id of the goal'), stepId: text('Id of the step'), text: text('Its exact words'), undo: { type: 'boolean', description: 'True to untick it' },
+  }, ['undo'])],
+  reword_goal_step: ['goal.step.edit', tool('reword_goal_step', 'Change the words of a goal step.', {
+    goalId: text('Id of the goal'), stepId: text('Id of the step'), text: text('Its exact words now'), newText: text('The new words'),
+  })],
+  update_goal: ['goal.update', tool('update_goal', 'Change a goal\'s name, target date, reason or life area. Give only what changes.', {
+    goalId: text('Id of the goal'), title: text('Its exact title now'), newTitle: text('The new title'),
+    target: maybeDay('New target date, or null for none'), why: text('Why it matters'), area: text('Id of the life area, or empty for none'),
+  }, ['newTitle', 'target', 'why', 'area'])],
+  remove_goal: ['goal.remove', tool('remove_goal', 'Delete a whole goal and its steps. Only after you named it, asked, and heard yes.', { goalId: text('Id of the goal'), title: text('Its exact title') })],
   done_big3: ['big3.done', tool('done_big3', 'Tick one of a day\'s Big 3 as done.', { date: day('The day'), itemId: text('Id of the item') })],
   log_habit: ['habit.log', tool('log_habit', 'Record that a habit was done.', { habitId: text('Id of the habit'), date: day('The day it was done') })],
   log_food: ['food.log', tool('log_food', 'Record something that was eaten.', {
@@ -75,7 +90,8 @@ const OPS = {
   log_run: ['run.log', tool('log_run', 'Record a run.', { date: day('The day'), mi: num('Miles'), sec: num('Total time in seconds') })],
   hand_off: ['', tool('hand_off', 'Hand a bigger job to another Claude, which answers by text message.', { task: text('What to do, complete enough for someone who did not hear this conversation, in the first person as the owner would text it') })],
 };
-export const TOOLS = Object.values(OPS).map(x => x[1]);
+// If a request falls back to an older model, that one takes 20 strict tools at most.
+export const TOOLS = Object.values(OPS).map((x, i) => (i < 20 ? x[1] : { ...x[1], strict: false }));
 
 const fits = (schema, v) => [].concat(schema.type).some(t =>
   t === 'null' ? v === null : t === 'array' ? Array.isArray(v) && v.every(x => typeof x === 'string') : typeof v === t && (t !== 'number' || Number.isFinite(v)),
@@ -102,7 +118,7 @@ export function wasAsked(history) {
   const said = [].concat(last.content).map(b => (typeof b === 'string' ? b : b.type === 'text' ? b.text : '')).join(' ');
   return said.includes('?');
 }
-export const NEEDS_YES = ['todo.remove', 'goal.step.remove'];
+export const NEEDS_YES = ['todo.remove', 'goal.step.remove', 'goal.remove'];
 
 /* True if it mentions the word that must stay out, the employer's name. The word
    itself is kept in the database's Vault, never in this public code. */
@@ -164,9 +180,10 @@ export function snapshot(state, now, exclude = '', live = null) {
     todos: todos.slice(0, 60).map(t => ({ id: t.id, text: t.text, due: t.due || null, priority: t.priority, postponed: t.postpones || undefined, goalId: t.goalId || undefined })),
     finishedThisWeek: list('todos').filter(t => t.done && week.includes(String(t.completedAt ?? '').slice(0, 10))).slice(-15).map(t => t.text),
     goals: list('goals').map(g => ({
-      id: g.id, title: g.title, target: g.target || null, why: g.why || undefined,
+      id: g.id, title: g.title, target: g.target || null, why: g.why || undefined, area: g.area || undefined,
       steps: (g.steps ?? []).filter(s => !isOut(s)).map(s => ({ id: s.id, text: s.text, done: s.done || undefined, due: s.due || undefined })),
     })),
+    areas: list('areas').map(a => ({ id: a.id, name: a.name })),
     projects: list('projects').map(p => {
       const open = (p.tasks ?? []).filter(t => t.status !== 'done' && !isOut(t)).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
       return { name: p.name, openTaskCount: open.length, tasks: open.slice(0, 8).map(t => ({ id: t.id, text: t.text, due: t.due || null })) };
