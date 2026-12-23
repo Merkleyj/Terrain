@@ -1,8 +1,8 @@
 {
   "version": "5",
   "specifiers": {
-    "npm:@anthropic-ai/sdk@1": "1.24.0",
-    "npm:@supabase/supabase-js@2": "2.121.0"
+    "npm:@anthropic-ai/sdk@1.24.0": "1.24.0",
+    "npm:@supabase/supabase-js@2.121.0": "2.121.0"
   },
   "npm": {
     "@anthropic-ai/sdk@1.24.0": {
@@ -97,8 +97,8 @@
   },
   "workspace": {
     "dependencies": [
-      "npm:@anthropic-ai/sdk@1",
-      "npm:@supabase/supabase-js@2"
+      "npm:@anthropic-ai/sdk@1.24.0",
+      "npm:@supabase/supabase-js@2.121.0"
     ]
   }
 }

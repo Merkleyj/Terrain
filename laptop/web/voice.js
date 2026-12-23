@@ -40,6 +40,8 @@ function isGoodbye(said){
 if(typeof module==='object'&&module.exports){module.exports={sentences,events,pickVoice,isGoodbye};return;}
 
 const STALE=10*60*1000, QUIET=2;
+const RATE=1.25;            // 1 is the voice's normal pace, which drags
+const CHUNK=160, HOLD=300;  // letters, milliseconds
 const LABEL={listening:'Listening',thinking:'Thinking',speaking:'Speaking'};
 const $=id=>document.getElementById(id);
 let config={url:'',key:'',hotkey:'the key'};
@@ -60,6 +62,7 @@ function rest(){
 function speak(text){
   const u=new SpeechSynthesisUtterance(text),v=pickVoice(speechSynthesis.getVoices());
   if(v){u.voice=v;u.lang=v.lang;}else u.lang='en-US';
+  u.rate=RATE;
   const item={u};
   const over=()=>{
     clearTimeout(item.t);
@@ -132,7 +135,20 @@ async function run(said,mine){
   const here=()=>mine===turn;
   const saved=[];
   let text='',buf='',finished=false,problem='';
-  const hear=list=>list.forEach(s=>{if(here()){if(state==='thinking')set('speaking');speak(s);}});
+  // Online voices pause to load before every piece they are given, so sentences
+  // go out together: when there are enough, or when no more came for a moment.
+  let ready='',hold=null;
+  const flush=()=>{
+    clearTimeout(hold);
+    const s=ready;ready='';
+    if(s&&here()){if(state==='thinking')set('speaking');speak(s);}
+  };
+  const hear=list=>{
+    if(!list.length)return;
+    ready=[ready,...list].filter(Boolean).join(' ');
+    clearTimeout(hold);
+    if(ready.length>=CHUNK)flush();else hold=setTimeout(flush,HOLD);
+  };
   if(Date.now()-lastAt>STALE)history=[];
   try{
     if(!config.key||!config.url)await setup();
@@ -165,10 +181,10 @@ async function run(said,mine){
   // Without this, a dropped answer could lead to the same meal saved twice.
   if(!finished&&saved.length)lost='(The connection dropped. Before that I said: "'+said+'" and you already did this: '+saved.join(', ')+'. Do not do it again.) ';
   if(!finished&&!problem)problem='I lost the connection. Try again.';
-  if(!here())return;
+  if(!here()){clearTimeout(hold);return;}
   if(problem){text=(text+' '+problem).trim();buf+=' '+problem;$('say').textContent=text;}
   replyOver=true;
-  hear([buf.trim()].filter(Boolean));
+  hear([buf.trim()].filter(Boolean));flush();
   if(!speaking.length){if(problem)set('idle');else listen();}
 }
 
