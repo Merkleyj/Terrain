@@ -16,6 +16,8 @@
    project task, reschedule either, and put a workout or run on the calendar.
    They can also record what you told Claude in a check-in: your Big 3, a habit
    you did, something you ate, a run, a workout, answers to the weekly review. Those only ever add to what is there.
+   supp.add, supp.update and supp.log keep the Supplements tab: what you take, a
+   changed dose or timing, and what you took. None of them deletes one.
    money.update carries a short summary from Black Ink. It replaces the summary
    before it, never anything you entered.
    Some requests go further, and are only for something you asked for by name:
@@ -37,6 +39,7 @@ var PRIORITY=['high','med','low'], EST=['5','15','30','60','90'];
 var ACCOUNT=['checking','savings','cash'];
 var MEAL=['breakfast','lunch','dinner','snack','other'];
 var ROLE=['claude','prep','you'];
+var TIMES=['morning','midday','workout','evening','bed'], FREQ=['daily','days','needed'];
 var REVIEW=['worked','didnt','progress','wasted','stop','attention','remove','outcomes'];
 
 function str(v,max){ return typeof v==='string'?v.trim().slice(0,max):''; }
@@ -117,6 +120,44 @@ function namedGoal(s,p){
 function namedStep(g,p){ return named(byId(g.steps,p.stepId)||reject('That step no longer exists'),p.text); }
 function keepRemoved(s,x,from,today){
   s.claudeRemoved=(s.claudeRemoved||[]).concat({at:today,from:from,item:x}).slice(-MAX_REMOVED);
+}
+function namedSupp(s,p){
+  var x=byId(s.supps,p.suppId)||reject('That supplement no longer exists');
+  if(!same(x.name,str(p.name,1e6)))reject('That is not what the supplement is called');
+  return x;
+}
+/* The parts of a supplement a request mentions, checked. */
+function suppPart(p){
+  var to={};
+  if(has(p,'dose'))to.dose=str(p.dose,80);
+  if(has(p,'brand'))to.brand=str(p.brand,80);
+  if(has(p,'why'))to.why=str(p.why,MAX_TEXT);
+  if(has(p,'notes'))to.notes=str(p.notes,MAX_NOTE);
+  if(has(p,'start'))to.start=needDate(p.start);
+  if(has(p,'times')){
+    if(!Array.isArray(p.times)||p.times.some(function(t){return !pick(t,TIMES);}))reject('Not a time of day Terrain knows');
+    to.times=TIMES.filter(function(t){return p.times.indexOf(t)>=0;});
+  }
+  if(has(p,'food')){
+    to.food=pick(p.food,['with','without']);
+    if(p.food&&!to.food)reject('Food can be with or without');
+  }
+  if(has(p,'freq'))to.freq=pick(p.freq,FREQ)||reject('Not a frequency Terrain knows');
+  if(has(p,'days')){
+    if(!Array.isArray(p.days)||p.days.some(function(d){return [0,1,2,3,4,5,6].indexOf(d)<0;}))reject('Not a day of the week');
+    to.days=[0,1,2,3,4,5,6].filter(function(d){return p.days.indexOf(d)>=0;});
+  }
+  return to;
+}
+/* Changes a supplement. When the plan itself changes, how it was before is kept
+   in changes with the day it changed, once a day. The page uses this too. */
+function changeSupp(x,to,today){
+  var keys=['dose','times','freq','days','food','brand','stopped'],was={date:today};
+  function flat(v){ return Array.isArray(v)?v.join():v||''; }
+  var differs=keys.some(function(k){return has(to,k)&&flat(to[k])!==flat(x[k]);});
+  keys.forEach(function(k){if(flat(x[k]))was[k]=x[k];});
+  if(differs&&!(x.changes||[]).some(function(c){return c.date===today;}))x.changes=(x.changes||[]).concat(was).slice(-MAX_ROWS);
+  Object.assign(x,to);
 }
 function mark(t,p,today){
   var c=t.claude=Object.assign({},t.claude);
@@ -311,6 +352,33 @@ var OPS={
     if(list.some(function(x){return x.date===day&&x.workoutId===w.id;}))reject('That is already logged');
     list.push({id:id,date:day,workoutId:w.id,workoutName:w.name,sets:[]});
   },
+  'supp.add':function(s,p,id,today){
+    var name=str(p.name,80)||reject('No supplement named');
+    var list=s.supps=s.supps||[];
+    if(list.some(function(x){return same(x.name,name);}))reject('That supplement is already there');
+    var x=Object.assign({id:id,created:today,name:name,dose:'',brand:'',times:[],freq:'daily',food:'',days:[],why:'',start:today,notes:''},suppPart(p));
+    if(x.freq==='days'&&!x.days.length)reject('No days given');
+    list.push(x);
+  },
+  /* Changes only what is mentioned. stopped true ends it from today, and false
+     starts it again. */
+  'supp.update':function(s,p,id,today){
+    var x=namedSupp(s,p),to=suppPart(p);
+    if(has(p,'stopped'))to.stopped=p.stopped===true?x.stopped||today:'';
+    if(!Object.keys(to).length)reject('Nothing to change');
+    if((to.freq||x.freq)==='days'&&!(to.days||x.days||[]).length)reject('No days given');
+    changeSupp(x,to,today);
+  },
+  /* Ticks what you said you took: the times given, or all of that day's. */
+  'supp.log':function(s,p,id,today){
+    var x=namedSupp(s,p),day=pastDay(p.date,today);
+    var plan=x.times&&x.times.length?x.times:['any'];
+    var took=has(p,'times')?suppPart({times:p.times}).times:plan;
+    if(!took.length||took.some(function(t){return plan.indexOf(t)<0;}))reject('It is not taken at that time');
+    if(!s.suppLog)s.suppLog={};
+    var log=s.suppLog[day]=s.suppLog[day]||{},had=log[x.id]||[];
+    log[x.id]=had.concat(took.filter(function(t){return had.indexOf(t)<0;}));
+  },
   /* Puts one of your saved workouts, or a run, on the calendar. */
   'workout.plan':function(s,p,id,today){
     var day=planDay(p.date,today);
@@ -404,5 +472,5 @@ function apply(state,ops,today,app){
   return out;
 }
 
-return {apply:apply, appliedIds:appliedIds, MAX_LEDGER:MAX_LEDGER};
+return {apply:apply, changeSupp:changeSupp, appliedIds:appliedIds, MAX_LEDGER:MAX_LEDGER};
 });
