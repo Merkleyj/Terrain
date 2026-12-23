@@ -40,8 +40,7 @@ function isGoodbye(said){
 if(typeof module==='object'&&module.exports){module.exports={sentences,events,pickVoice,isGoodbye};return;}
 
 const STALE=10*60*1000, QUIET=2;
-const RATE=1.25;            // 1 is the voice's normal pace, which drags
-const CHUNK=160, HOLD=300;  // letters, milliseconds
+const RATE=1.25;  // for the browser's voice; its normal pace drags
 const LABEL={listening:'Listening',thinking:'Thinking',speaking:'Speaking'};
 const $=id=>document.getElementById(id);
 let config={url:'',key:'',hotkey:'the key'};
@@ -59,32 +58,61 @@ function rest(){
 }
 
 /* ---- speaking ---- */
+/* Jarvis's own voice is made on this laptop, one piece after another, and the
+   next piece is made while the last one plays. The browser's voice stands in
+   when that isn't installed or fails. */
+const player=new Audio();
+let making=Promise.resolve();
 function speak(text){
-  const u=new SpeechSynthesisUtterance(text),v=pickVoice(speechSynthesis.getVoices());
-  if(v){u.voice=v;u.lang=v.lang;}else u.lang='en-US';
-  u.rate=RATE;
-  const item={u};
-  const over=()=>{
+  const item={text};
+  item.over=()=>{
     clearTimeout(item.t);
     const i=speaking.indexOf(item);
     if(i<0)return;
     speaking.splice(i,1);
-    if(speaking.length)watch(speaking[0]);
+    if(speaking.length)start(speaking[0]);
     else spoken();
   };
-  item.over=over;
-  u.onend=over;
-  u.onerror=e=>{
-    if(e.error==='not-allowed')$('state').textContent='Click the circle once so I can speak';
-    over();
-  };
+  if(config.speech){
+    item.stop=new AbortController();
+    item.sound=making.then(()=>fetch('/say',{method:'POST',body:text,signal:AbortSignal.any([item.stop.signal,AbortSignal.timeout(20000)])}))
+      .then(r=>{if(!r.ok)throw new Error('no voice');return r.blob();});
+    making=item.sound.catch(()=>{});
+  }
   speaking.push(item);
-  if(speaking.length===1)watch(item);
+  if(speaking.length===1)start(item);
+}
+async function start(item){
+  const now=()=>speaking[0]===item;
+  if(item.sound){
+    try{
+      const url=URL.createObjectURL(await item.sound);
+      if(!now()){URL.revokeObjectURL(url);return;}
+      player.onended=()=>{URL.revokeObjectURL(url);item.over();};
+      player.src=url;
+      watch(item);
+      await player.play();
+      return;
+    }catch(e){
+      if(!now())return;
+      if(e.name==='NotAllowedError'){blocked();item.over();return;}
+    }
+  }
+  const u=item.u=new SpeechSynthesisUtterance(item.text),v=pickVoice(speechSynthesis.getVoices());
+  if(v){u.voice=v;u.lang=v.lang;}else u.lang='en-US';
+  u.rate=RATE;
+  u.onend=item.over;
+  u.onerror=e=>{if(e.error==='not-allowed')blocked();item.over();};
+  watch(item);
   speechSynthesis.speak(u);
 }
-/* Online voices sometimes never say that they finished. Don't wait forever. */
-function watch(item){item.t=setTimeout(item.over,8000+item.u.text.length*110);}
-function hush(){speaking.forEach(x=>clearTimeout(x.t));speaking=[];speechSynthesis.cancel();}
+function blocked(){$('state').textContent='Click the circle once so I can speak';}
+/* Voices sometimes never say that they finished. Don't wait forever. */
+function watch(item){clearTimeout(item.t);item.t=setTimeout(item.over,8000+item.text.length*110);}
+function hush(){
+  speaking.forEach(x=>{clearTimeout(x.t);if(x.stop)x.stop.abort();});
+  speaking=[];player.pause();speechSynthesis.cancel();
+}
 function spoken(){if(replyOver&&state==='speaking')listen();}
 
 /* ---- listening ---- */
@@ -135,8 +163,10 @@ async function run(said,mine){
   const here=()=>mine===turn;
   const saved=[];
   let text='',buf='',finished=false,problem='';
-  // Online voices pause to load before every piece they are given, so sentences
-  // go out together: when there are enough, or when no more came for a moment.
+  // Every piece takes a moment to turn into sound, so sentences go out together:
+  // when there are enough letters, or when no more came for some milliseconds.
+  // The browser's voices need the longer pieces, as they load each one online.
+  const [enough,wait]=config.speech?[40,150]:[160,300];
   let ready='',hold=null;
   const flush=()=>{
     clearTimeout(hold);
@@ -147,7 +177,7 @@ async function run(said,mine){
     if(!list.length)return;
     ready=[ready,...list].filter(Boolean).join(' ');
     clearTimeout(hold);
-    if(ready.length>=CHUNK)flush();else hold=setTimeout(flush,HOLD);
+    if(ready.length>=enough)flush();else hold=setTimeout(flush,wait);
   };
   if(Date.now()-lastAt>STALE)history=[];
   try{

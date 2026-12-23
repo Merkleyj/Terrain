@@ -1,6 +1,9 @@
 The key that starts Jarvis. Examples: F9, Ctrl+Space, Ctrl+Alt+J
 key=F9
 
+How fast Jarvis talks. 1 is slow and stately, 1.3 is brisk
+speed=1.12
+
 The browser Jarvis listens and speaks with: edge or chrome
 browser=edge
 

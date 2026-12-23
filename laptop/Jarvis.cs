@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -28,6 +29,12 @@ static class Jarvis
     static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
     static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis");
     static readonly string SettingsFile = Path.Combine(Home, "settings.txt");
+
+#if SPEECH
+    const bool HasSpeech = true;
+#else
+    const bool HasSpeech = false;
+#endif
 
     static NotifyIcon tray;
     static Listener listener;
@@ -50,6 +57,9 @@ static class Jarvis
             var loop = new Thread(delegate() { Serve(server); });
             loop.IsBackground = true;
             loop.Start();
+#if SPEECH
+            Speech.Use(Path.Combine(Data, "speech"));
+#endif
 
             var menu = new ContextMenuStrip();
             var talk = menu.Items.Add("Talk", null, delegate { Press(); });
@@ -128,6 +138,10 @@ static class Jarvis
     static void Press()
     {
         lock (gate) { presses++; pressedAt = DateTime.UtcNow; Monitor.PulseAll(gate); }
+#if SPEECH
+        // Ready the voice while you talk. If it can't load, the page finds out when it asks.
+        ThreadPool.QueueUserWorkItem(delegate { try { Speech.Load(); } catch (Exception) { } });
+#endif
         IntPtr window = FindWindow();
         if (window != IntPtr.Zero) { Native.ShowWindow(window, 9); Native.SetForegroundWindow(window); return; }
         string browser = Browser();
@@ -188,7 +202,20 @@ static class Jarvis
         if (path == "/voice.js") { Send(c, "text/javascript; charset=utf-8", File.ReadAllBytes(Path.Combine(Home, "web", "voice.js"))); return; }
         // The rest is for our own page. Browsers always say when another site asks.
         if (c.Request.Headers["Sec-Fetch-Site"] != "same-origin") { c.Response.StatusCode = 403; return; }
-        if (path == "/config") Send(c, "application/json", Encoding.UTF8.GetBytes("{\"url\":\"" + Setting("url", "") + "\",\"key\":\"" + DeviceKey() + "\",\"hotkey\":\"" + Setting("key", "F9").Replace("\\", "").Replace("\"", "") + "\"}"));
+        if (path == "/config") Send(c, "application/json", Encoding.UTF8.GetBytes("{\"url\":\"" + Setting("url", "") + "\",\"key\":\"" + DeviceKey() + "\",\"hotkey\":\"" + Setting("key", "F9").Replace("\\", "").Replace("\"", "") + "\",\"speech\":" + (HasSpeech ? "true" : "false") + "}"));
+#if SPEECH
+        else if (path == "/say" && c.Request.HttpMethod == "POST")
+        {
+            string text;
+            using (var r = new StreamReader(c.Request.InputStream, Encoding.UTF8)) text = r.ReadToEnd();
+            float speed;
+            if (!float.TryParse(Setting("speed", "1.12"), NumberStyles.Float, CultureInfo.InvariantCulture, out speed) || !(speed >= 0.5f && speed <= 2f)) speed = 1.12f;
+            byte[] wav;
+            // Nothing is sent on failure but the status, and the page uses the browser's voice.
+            try { wav = Speech.Wav(text, speed); } catch (Exception) { c.Response.StatusCode = 503; return; }
+            Send(c, "audio/wav", wav);
+        }
+#endif
         else if (path == "/hide" && c.Request.HttpMethod == "POST") { var w = FindWindow(); if (w != IntPtr.Zero) Native.ShowWindow(w, 6); }
         else if (path == "/presses") Presses(c);
         else c.Response.StatusCode = 404;
