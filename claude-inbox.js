@@ -14,6 +14,7 @@
 
    Requests can add to-dos, goals and steps, attach results to a to-do or a
    project task, reschedule either, and put a workout or run on the calendar.
+   plan.move gives a planned workout or run another day, when you ask for that.
    They can also record what you told Claude in a check-in: your Big 3, a habit
    you did, something you ate, a run, a workout, answers to the weekly review. Those only ever add to what is there.
    supp.add and supp.update keep the Supplements tab: what you take, and a
@@ -385,6 +386,26 @@ var OPS={
     var list=s.runPlan=s.runPlan||[];
     if(list.some(function(x){return x.date===day&&same(x.label,label);}))reject('That is already on the calendar');
     list.push({id:id,date:day,label:label,miles:mi,kind:'easy'});
+  },
+  /* Moves planned workouts and runs to another day. Several can go in one
+     request, so a swap happens as a whole or not at all. Each must still be on
+     the day Claude saw it on, so it can never undo a move you made since. */
+  'plan.move':function(s,p,id,today){
+    var plans=[s.workoutSched||[],s.runPlan||[]];
+    var moves=(Array.isArray(p.moves)?p.moves:[]).map(function(m){
+      m=m||{};
+      var list=plans.find(function(l){return byId(l,m.planId);})||reject('That is no longer on the calendar');
+      var x=byId(list,m.planId);
+      if(x.date!==needDate(m.from))reject('That was moved to another day since');
+      return {x:x,list:list,to:planDay(m.to,today)};
+    });
+    if(!moves.length)reject('Nothing to move');
+    var dayOf=function(x){ var m=moves.find(function(y){return y.x===x;}); return m?m.to:x.date; };
+    moves.forEach(function(m){
+      if(m.list.some(function(y){return y!==m.x&&dayOf(y)===m.to&&(m.x.workoutId?y.workoutId===m.x.workoutId:same(y.label,m.x.label));}))
+        reject('That is already on the calendar');
+    });
+    moves.forEach(function(m){ m.x.date=m.to; });
   },
   /* week is the first day of the week, the key the Review tab uses. */
   'review.add':function(s,p){

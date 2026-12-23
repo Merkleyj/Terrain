@@ -362,3 +362,22 @@ test('adds and changes a supplement, keeping how it was before',()=>{
   assert.deepStrictEqual([s.supps[0].dose,s.supps[0].stopped,s.supps[0].food],['3 g',NEXT,'with']);
   assert.deepStrictEqual(s.supps[0].changes,[{date:NEXT,dose:'1.5 g',times:['morning','bed'],freq:'daily',food:'with'}]);
 });
+
+test('swaps a planned run and workout in one go, and nothing if part of it is stale',()=>{
+  const s=base();
+  s.workoutSched=[{id:'w',date:'2030-01-16',workoutId:'legs'},{id:'w2',date:'2030-01-20',workoutId:'legs'}];
+  s.runPlan=[{id:'r',date:DAY,label:'Run',miles:3,kind:'easy'},{id:'old',date:'2030-01-10',label:'Run',miles:3,kind:'easy'}];
+  const run={planId:'r',from:DAY,to:'2030-01-16'},legs={planId:'w',from:'2030-01-16',to:DAY};
+  const mv=(id,...moves)=>op(id,'plan.move',{moves});
+  let r=apply(s,[mv('a',run,{...legs,from:'2030-01-17'}),mv('b'),mv('c',{...run,planId:'nope'}),mv('d',{...run,to:'2030-01-14'}),
+    mv('e',{...legs,to:'2030-01-20'}),mv('f',{...run,to:'2030-06-01'})],DAY);
+  assert.strictEqual(r.rejected.length,6);
+  assert.deepStrictEqual([s.runPlan[0].date,s.workoutSched[0].date],[DAY,'2030-01-16']);
+  r=apply(s,[mv('g',run,legs)],DAY);
+  assert.deepStrictEqual(r.applied,['g']);
+  assert.deepStrictEqual(s.runPlan[0],{id:'r',date:'2030-01-16',label:'Run',miles:3,kind:'easy'});
+  assert.deepStrictEqual(s.workoutSched[0],{id:'w',date:DAY,workoutId:'legs'});
+  // two of the same workout can trade days too
+  r=apply(s,[mv('h',{planId:'w',from:DAY,to:'2030-01-20'},{planId:'w2',from:'2030-01-20',to:DAY})],DAY);
+  assert.deepStrictEqual(r.applied,['h']);
+});
