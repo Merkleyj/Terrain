@@ -16,8 +16,8 @@
    project task, reschedule either, and put a workout or run on the calendar.
    They can also record what you told Claude in a check-in: your Big 3, a habit
    you did, something you ate, a run, a workout, answers to the weekly review. Those only ever add to what is there.
-   supp.add, supp.update and supp.log keep the Supplements tab: what you take, a
-   changed dose or timing, and what you took. None of them deletes one.
+   supp.add and supp.update keep the Supplements tab: what you take, and a
+   changed dose or timing. Neither deletes one.
    money.update carries a short summary from Black Ink. It replaces the summary
    before it, never anything you entered.
    Some requests go further, and are only for something you asked for by name:
@@ -39,7 +39,7 @@ var PRIORITY=['high','med','low'], EST=['5','15','30','60','90'];
 var ACCOUNT=['checking','savings','cash'];
 var MEAL=['breakfast','lunch','dinner','snack','other'];
 var ROLE=['claude','prep','you'];
-var TIMES=['morning','midday','workout','evening','bed'], FREQ=['daily','days','needed'];
+var TIMES=['morning','midday','workout','evening','bed'], FREQ=['daily','alternate','days','weekly','needed'];
 var REVIEW=['worked','didnt','progress','wasted','stop','attention','remove','outcomes'];
 
 function str(v,max){ return typeof v==='string'?v.trim().slice(0,max):''; }
@@ -150,13 +150,14 @@ function suppPart(p){
   return to;
 }
 /* Changes a supplement. When the plan itself changes, how it was before is kept
-   in changes with the day it changed, once a day. The page uses this too. */
+   in changes with the day it changed, once a day. Corrections on the day it was
+   added are not changes. The page uses this too. */
 function changeSupp(x,to,today){
   var keys=['dose','times','freq','days','food','brand','stopped'],was={date:today};
   function flat(v){ return Array.isArray(v)?v.join():v||''; }
   var differs=keys.some(function(k){return has(to,k)&&flat(to[k])!==flat(x[k]);});
   keys.forEach(function(k){if(flat(x[k]))was[k]=x[k];});
-  if(differs&&!(x.changes||[]).some(function(c){return c.date===today;}))x.changes=(x.changes||[]).concat(was).slice(-MAX_ROWS);
+  if(differs&&x.created!==today&&!(x.changes||[]).some(function(c){return c.date===today;}))x.changes=(x.changes||[]).concat(was).slice(-MAX_ROWS);
   Object.assign(x,to);
 }
 function mark(t,p,today){
@@ -356,7 +357,7 @@ var OPS={
     var name=str(p.name,80)||reject('No supplement named');
     var list=s.supps=s.supps||[];
     if(list.some(function(x){return same(x.name,name);}))reject('That supplement is already there');
-    var x=Object.assign({id:id,created:today,name:name,dose:'',brand:'',times:[],freq:'daily',food:'',days:[],why:'',start:today,notes:''},suppPart(p));
+    var x=Object.assign({id:id,created:today,name:name,dose:'',brand:'',times:[],freq:'daily',food:'',days:[],why:'',start:'',notes:''},suppPart(p));
     if(x.freq==='days'&&!x.days.length)reject('No days given');
     list.push(x);
   },
@@ -368,16 +369,6 @@ var OPS={
     if(!Object.keys(to).length)reject('Nothing to change');
     if((to.freq||x.freq)==='days'&&!(to.days||x.days||[]).length)reject('No days given');
     changeSupp(x,to,today);
-  },
-  /* Ticks what you said you took: the times given, or all of that day's. */
-  'supp.log':function(s,p,id,today){
-    var x=namedSupp(s,p),day=pastDay(p.date,today);
-    var plan=x.times&&x.times.length?x.times:['any'];
-    var took=has(p,'times')?suppPart({times:p.times}).times:plan;
-    if(!took.length||took.some(function(t){return plan.indexOf(t)<0;}))reject('It is not taken at that time');
-    if(!s.suppLog)s.suppLog={};
-    var log=s.suppLog[day]=s.suppLog[day]||{},had=log[x.id]||[];
-    log[x.id]=had.concat(took.filter(function(t){return had.indexOf(t)<0;}));
   },
   /* Puts one of your saved workouts, or a run, on the calendar. */
   'workout.plan':function(s,p,id,today){

@@ -344,23 +344,21 @@ test('deletes a goal only by its own title, keeps a copy and leaves linked work 
   assert.deepStrictEqual([s.projects.length,s.todos.length],[1,2]);
 });
 
-test('adds, changes and logs a supplement, keeping how it was before',()=>{
-  const s=base(),c='c_a';
+test('adds and changes a supplement, keeping how it was before',()=>{
+  const s=base(),c='c_a',NEXT='2030-12-31';
   let r=apply(s,[op('a','supp.add',{name:'Example',dose:'1 g',times:['bed','morning'],food:'with'}),
     op('b','supp.add',{name:'example'}),op('c','supp.add',{name:'Other',times:['noon']}),
     op('d','supp.add',{name:'Other',freq:'days'}),
-    op('e','supp.log',{suppId:c,name:'Example',date:DAY,times:['bed']}),
-    op('f','supp.log',{suppId:c,name:'Example',date:DAY}),
-    op('g','supp.log',{suppId:c,name:'Example',date:DAY,times:['midday']}),
-    op('h','supp.log',{suppId:c,name:'Wrong',date:DAY}),
-    op('i','supp.log',{suppId:c,name:'Example',date:'2999-01-01'})],DAY);
-  assert.deepStrictEqual(r.applied,['a','e','f']);
-  assert.deepStrictEqual(s.suppLog,{[DAY]:{[c]:['bed','morning']}});
+    op('e','supp.add',{name:'Weekly',freq:'weekly'})],DAY);
+  assert.deepStrictEqual(r.applied,['a','e']);
+  assert.deepStrictEqual(s.supps.map(x=>x.freq),['daily','weekly']);
   assert.deepStrictEqual(s.supps[0].times,['morning','bed']);
+  apply(s,[op('z','supp.update',{suppId:c,name:'Example',dose:'1.5 g'})],DAY);
+  assert.strictEqual(s.supps[0].changes,undefined);
   r=apply(s,[op('j','supp.update',{suppId:c,name:'Example',dose:'2 g'}),op('k','supp.update',{suppId:c,name:'Example',dose:'3 g',why:'x'}),
     op('l','supp.update',{suppId:c,name:'Example'}),op('m','supp.update',{suppId:c,name:'Example',freq:'days'}),
-    op('n','supp.update',{suppId:c,name:'Example',stopped:true})],DAY);
+    op('n','supp.update',{suppId:c,name:'Example',stopped:true})],NEXT);
   assert.deepStrictEqual(r.applied,['j','k','n']);
-  assert.deepStrictEqual([s.supps[0].dose,s.supps[0].stopped,s.supps[0].food],['3 g',DAY,'with']);
-  assert.deepStrictEqual(s.supps[0].changes,[{date:DAY,dose:'1 g',times:['morning','bed'],freq:'daily',food:'with'}]);
+  assert.deepStrictEqual([s.supps[0].dose,s.supps[0].stopped,s.supps[0].food],['3 g',NEXT,'with']);
+  assert.deepStrictEqual(s.supps[0].changes,[{date:NEXT,dose:'1.5 g',times:['morning','bed'],freq:'daily',food:'with'}]);
 });

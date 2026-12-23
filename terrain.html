@@ -167,7 +167,7 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink)}
 .sect-head p{margin:0;font-size:13.5px;color:var(--ink-soft)}
 .sect-head .actions{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .hab-grid{grid-template-columns:1.4fr 1fr}
-.supp-grid{grid-template-columns:1fr 1.3fr;align-items:start}
+.supp-add{display:grid;grid-template-columns:1.5fr 1fr 1fr auto;gap:8px}
 .split{grid-template-columns:1.4fr 1fr}
 
 /* Bars */
@@ -654,7 +654,10 @@ body.tv-on{overflow:hidden}
   .sect-head{margin-bottom:12px;gap:10px}
   .sect-head p{display:none}
   .sect-head .actions{margin-left:0}
-  .hab-grid,.supp-grid{grid-template-columns:1fr}
+  .hab-grid{grid-template-columns:1fr}
+  .supp-add{grid-template-columns:1fr 1fr}
+  .supp-add .inp:first-child{grid-column:1/-1}
+  .supp-add .btn{grid-column:1/-1;justify-content:center}
   .split{grid-template-columns:1fr}
   .hab-left{order:2}
   .hab-right{order:1}
@@ -818,7 +821,7 @@ function defaults(){
     habitLog:{},
     macroGoals:{cal:2200,p:170,c:220,f:70},
     macroLog:{},
-    supps:[],suppLog:{},
+    supps:[],
     bucket:(SEED_BUCKET||[]).map(b=>({id:uid(),text:b.text,cat:b.cat,done:!!b.done})),
     workouts:[],workoutLog:[],workoutSched:[],
     runs:[],runPlan:[],
@@ -874,7 +877,7 @@ const Store={
     // let a task drift onto a goal its own project isn't working toward.
     s.projects.forEach(p=>(p.tasks||[]).forEach(t=>{t.goalId=p.goalId||'';t.area=p.area||'';}));
     if(!s.big3||typeof s.big3!=='object')s.big3={};
-    if(!s.suppLog||typeof s.suppLog!=='object')s.suppLog={};
+    delete s.suppLog; // a daily tick list, dropped the day it arrived
     if(!s.goalHist||typeof s.goalHist!=='object')s.goalHist={};
     ['focusLog','savedFoods','savedMeals'].forEach(k=>{if(!Array.isArray(s[k]))s[k]=[];});
     if(!Array.isArray(s.areas)||!s.areas.length)s.areas=[['career','Career'],['health','Health'],['finance','Finance'],['relationships','Relationships'],['growth','Personal Growth'],['home','Home'],['adventure','Adventure'],['recreation','Recreation']].map(a=>({id:a[0],name:a[1],hidden:false}));
@@ -982,7 +985,7 @@ function enabled(id){
 }
 
 /* ---------- transient ui state ---------- */
-const ui={view:'overview',moreOpen:false,qaOpen:false,qaMode:'main',tv:false,tvClock:null,habitDate:todayStr(),macroDate:todayStr(),suppDate:todayStr(),jrnlDate:todayStr(),
+const ui={view:'overview',moreOpen:false,qaOpen:false,qaMode:'main',tv:false,tvClock:null,habitDate:todayStr(),macroDate:todayStr(),jrnlDate:todayStr(),
   calMonth:firstOfMonth(todayStr()),calMode:'month',calWeek:weekSun(todayStr()),planPreview:null,session:null,budgetMonth:firstOfMonth(todayStr()),peekDone:new Set(),reviewWeek:null,areaOpen:null,nextF:{area:'',energy:'',est:'',ctx:''},macroSearch:'',macroFoodPage:0,rvOpen:new Set(),rvEdit:null,goalOpen:new Set(),goalShowDone:new Set(),projOpen:new Set(),projShowDone:new Set(),big3Date:todayStr(),focus:null,fTimer:null,skTimer:null,skTick:null,
   todoFilter:'active',bucketFilter:'all',readFilter:'all',jrnlFilter:'all',snaps:null,calFilter:[]};
 
@@ -996,7 +999,7 @@ const ui={view:'overview',moreOpen:false,qaOpen:false,qaMode:'main',tv:false,tvC
    than going through nav(), so those still land where they meant to. */
 function resetToToday(){
   const t=todayStr();
-  ui.habitDate=t; ui.macroDate=t; ui.suppDate=t; ui.jrnlDate=t; ui.big3Date=t;
+  ui.habitDate=t; ui.macroDate=t; ui.jrnlDate=t; ui.big3Date=t;
   ui.calMonth=firstOfMonth(t); ui.calWeek=weekSun(t); ui.reviewWeek=weekSun(t);
   ui.budgetMonth=firstOfMonth(t);
 }
@@ -1052,7 +1055,7 @@ const NAV=[
   {id:'running',label:'Running',icon:'route'},
   {id:'sleep',label:'Sleep & Recovery',icon:'moon'},
   {id:'macros',label:'Macros',icon:'macros'},
-  {id:'supps',label:'Supplements',icon:'supps',count:()=>{const s=suppStat(todayStr());return s.total?s.done+'/'+s.total:null;}},
+  {id:'supps',label:'Supplements',icon:'supps'},
   {sec:'Finance'},
   {id:'networth',label:'Net Worth',icon:'networth'},
   {id:'savings',label:'Savings Goals',icon:'savings'},
@@ -1167,7 +1170,6 @@ function qaHtml(){
   const rows=[];
   if(enabled('running'))rows.push(qaRow('qa-run','route','Log a run'));
   if(enabled('macros'))rows.push(qaRow('qa-food','macros','Log food'));
-  if(enabled('supps')&&S().supps.length)rows.push(qaRow('qa-supps','supps','Log supplements'));
   if(enabled('workouts'))rows.push(qaRow('qa-mode','dumbbell','Log a workout',' data-id="workouts"'));
   if(enabled('sleep'))rows.push(qaRow('qa-sleep','moon','Log sleep'));
   if(enabled('reading'))rows.push(qaRow('qa-mode','reading','Read / listen',' data-id="reading"'));
@@ -2428,81 +2430,48 @@ function vMacros(){
 }
 
 /* ---------- VIEW: SUPPLEMENTS ----------
-   What you take, how much and when, and a tick for each time you took it.
-   suppLog[date][supplementId] lists the times ticked that day. A changed dose or
-   timing is kept in the supplement's changes, so its effect can be looked at. */
-const SUPP_TIMES=[['morning','Morning'],['midday','Midday'],['workout','Workout'],['evening','Evening'],['bed','Bedtime'],['any','Any time']];
-const SUPP_FREQ={daily:'Every day',days:'Certain days',needed:'As needed'};
+   A list of what you take, how much and how often. Nothing to tick each day. A
+   changed dose or timing is kept in the supplement's changes, so its effect can
+   be looked at. */
+const SUPP_TIMES=[['morning','Morning'],['midday','Midday'],['workout','Workout'],['evening','Evening'],['bed','Bedtime']];
+const SUPP_FREQ={daily:'Daily',alternate:'Every other day',days:'Certain days',weekly:'Once a week',needed:'As needed'};
 const SUPP_FOOD={'':'','with':'with food',without:'on an empty stomach'};
-const suppTimes=x=>x.times&&x.times.length?x.times:['any'];
-function suppDue(x,d){
-  if((x.start&&d<x.start)||(x.stopped&&d>=x.stopped))return false;
-  if((x.changes||[]).some(c=>c.stopped&&d>=c.stopped&&d<c.date))return false; // a break it was later restarted from
-  return x.freq==='daily'||(x.freq==='days'&&(x.days||[]).includes(parseD(d).getDay()));
-}
-function suppTaken(x,d){return ((S().suppLog[d]||{})[x.id]||[]).filter(t=>suppTimes(x).includes(t));}
-function suppStat(d){
-  let done=0,total=0;
-  S().supps.forEach(x=>{if(suppDue(x,d)){total+=suppTimes(x).length;done+=suppTaken(x,d).length;}});
-  return{done,total,pct:pct(done,total)};
-}
-/* Share of the last 30 days' doses taken. Today only counts once it is ticked. */
-function suppRate(x){
-  let done=0,total=0;const t=todayStr();
-  for(let i=0;i<30;i++){const d=addDays(t,-i);if(!suppDue(x,d))continue;const n=suppTaken(x,d).length;done+=n;total+=i?suppTimes(x).length:n;}
-  return total?pct(done,total):null;
-}
+const suppFreqOpts=()=>Object.keys(SUPP_FREQ).map(k=>({v:k,l:SUPP_FREQ[k]}));
 function suppPlan(x){
-  const days=x.freq==='days'?(x.days||[]).map(i=>DOW[i].slice(0,3)).join(', '):SUPP_FREQ[x.freq];
-  const at=suppTimes(x).filter(t=>t!=='any').map(t=>SUPP_TIMES.find(y=>y[0]===t)[1].toLowerCase()).join(' + ');
-  return [x.dose,days,at,SUPP_FOOD[x.food||'']].filter(Boolean).join(' \u00b7 ');
+  const often=x.freq==='days'?(x.days||[]).map(i=>DOW[i].slice(0,3)).join(', '):SUPP_FREQ[x.freq];
+  const at=SUPP_TIMES.filter(t=>(x.times||[]).includes(t[0])).map(t=>t[1].toLowerCase()).join(' + ');
+  return [x.dose,often,at,SUPP_FOOD[x.food||'']].filter(Boolean).join(' \u00b7 ');
 }
 function vSupps(){
-  const d=ui.suppDate,t=todayStr(),isToday=d===t,all=S().supps;
-  const head='<div class="sect-head"><div class="lead"><h2>Supplements</h2><p>What you take, how much and when. Tick each one off as you take it.</p></div>'+
-    '<div class="actions"><button class="btn primary sm" data-act="supp-add">'+svg(I.plus)+'Add supplement</button><div class="datenav"><button class="icon-btn" data-act="sdate" data-id="-1" aria-label="Previous day">'+svg(I.chevL)+'</button><span class="cur">'+(isToday?'Today':fmtDL(d))+'</span><button class="icon-btn" data-act="sdate" data-id="1" aria-label="Next day"'+(isToday?' disabled style="opacity:.3"':'')+'>'+svg(I.chevR)+'</button></div></div></div>';
-  if(!all.length)return head+'<div class="card">'+emptyBox('Nothing here yet. Add the first supplement you take, with its dose and time.','supps')+'</div>';
-  const tick=(x,time)=>{
-    const on=suppTaken(x,d).includes(time);
-    return '<div class="row'+(on?' done':'')+'"><button class="chk'+(on?' on':'')+'" data-act="supp-toggle" data-id="'+x.id+'" data-time="'+time+'" aria-pressed="'+on+'" aria-label="'+esc(x.name)+'">'+svg(I.check)+'</button><div class="txt"><div class="t">'+esc(x.name)+'</div><div class="sub">'+esc([x.dose,SUPP_FOOD[x.food||'']].filter(Boolean).join(' \u00b7 '))+'</div></div></div>';
-  };
-  const st=suppStat(d),due=all.filter(x=>suppDue(x,d));
-  const groups=SUPP_TIMES.map(g=>{
-    const list=due.filter(x=>suppTimes(x).includes(g[0]));
-    if(!list.length)return '';
-    const open=list.filter(x=>!suppTaken(x,d).includes(g[0])).length;
-    return '<div style="display:flex;align-items:center;min-height:32px;margin-top:10px"><span class="eyebrow">'+g[1]+'</span>'+(open>1?'<button class="btn ghost sm" style="margin-left:auto" data-act="supp-all" data-time="'+g[0]+'">Take all</button>':'')+'</div>'+list.map(x=>tick(x,g[0])).join('');
-  }).join('');
-  const need=all.filter(x=>!x.stopped&&x.freq==='needed'&&(!x.start||d>=x.start));
-  const today='<div class="card"><div class="card-h"><h3>'+(isToday?'Today':fmtD(d))+'</h3><span class="spacer mono faint" style="font-size:12px">'+st.done+' / '+st.total+'</span></div>'+bar(st.pct,'var(--sage)')+
-    (groups||'<p class="faint" style="font-size:13px;margin:12px 0 0">Nothing scheduled this day.</p>')+
-    (need.length?'<div class="eyebrow" style="margin-top:16px">As needed</div>'+need.map(x=>suppTimes(x).map(time=>tick(x,time)).join('')).join(''):'')+'</div>';
+  const all=S().supps,now=all.filter(x=>!x.stopped),old=all.filter(x=>x.stopped);
+  const head='<div class="sect-head"><div class="lead"><h2>Supplements</h2><p>Everything you take and how often. Enter each one once, and change it only when something changes.</p></div></div>';
+  const add='<div class="card" style="margin-bottom:16px"><div class="supp-add"><input class="inp" id="sp-name" placeholder="Supplement" aria-label="Supplement" data-enter="supp-quick"><input class="inp" id="sp-dose" placeholder="Dose (optional)" aria-label="Dose" data-enter="supp-quick">'+
+    '<select class="inp" id="sp-freq" aria-label="How often">'+suppFreqOpts().map(o=>'<option value="'+o.v+'">'+o.l+'</option>').join('')+'</select><button class="btn primary" data-act="supp-quick">'+svg(I.plus)+'Add</button></div></div>';
   const line=x=>{
-    const rate=x.stopped?null:suppRate(x),last=(x.changes||[])[(x.changes||[]).length-1];
+    const last=(x.changes||[])[(x.changes||[]).length-1];
+    const when=x.stopped?'Stopped '+fmtD(x.stopped):[x.start?'Since '+fmtD(x.start)+', '+x.start.slice(0,4):'',last?'Changed '+fmtD(last.date)+(last.dose&&last.dose!==x.dose?' from '+last.dose:''):''].filter(Boolean).join(' \u00b7 ');
     return '<div class="row"><div class="txt"><div class="t">'+esc(x.name)+(x.brand?' <span class="faint" style="font-weight:400">'+esc(x.brand)+'</span>':'')+'</div><div class="sub">'+esc(suppPlan(x))+'</div>'+
       (x.why?'<div class="sub">For: '+esc(x.why)+'</div>':'')+
       (x.notes?'<div class="sub" style="white-space:pre-wrap">'+esc(x.notes)+'</div>':'')+
-      '<div class="sub">'+(x.stopped?'Stopped '+fmtD(x.stopped):(x.start?'Since '+fmtD(x.start)+', '+x.start.slice(0,4):'')+(rate==null?'':' \u00b7 '+rate+'% taken, last 30 days'))+(last&&!x.stopped?' \u00b7 changed '+fmtD(last.date)+(last.dose&&last.dose!==x.dose?' from '+esc(last.dose):''):'')+'</div></div>'+
+      (when?'<div class="sub">'+esc(when)+'</div>':'')+'</div>'+
       '<button class="btn ghost sm" data-act="supp-stop" data-id="'+x.id+'">'+(x.stopped?'Restart':'Stop')+'</button>'+
       '<button class="icon-btn" data-act="supp-edit" data-id="'+x.id+'" aria-label="Edit '+esc(x.name)+'">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="supp-del" data-id="'+x.id+'" aria-label="Delete '+esc(x.name)+'">'+svg(I.trash)+'</button></div>';
   };
-  const now=all.filter(x=>!x.stopped),old=all.filter(x=>x.stopped);
-  const mine='<div class="card"><div class="card-h"><h3>What I take</h3><span class="spacer mono faint" style="font-size:12px">'+now.length+'</span></div>'+
-    (now.length?now.map(line).join(''):'<p class="faint" style="font-size:13px;margin:2px 0">Nothing at the moment.</p>')+
+  return head+add+'<div class="card"><div class="card-h"><h3>What I take</h3><span class="spacer mono faint" style="font-size:12px">'+now.length+'</span></div>'+
+    (now.length?now.map(line).join(''):emptyBox('Nothing here yet. Add what you take above, one at a time.','supps'))+
     (old.length?'<div class="eyebrow" style="margin-top:16px">Stopped</div>'+old.map(line).join(''):'')+'</div>';
-  return head+'<div class="grid g2 supp-grid">'+today+mine+'</div>';
 }
 function suppFields(x){
   return [
     {key:'name',label:'Supplement',value:x.name||'',placeholder:'e.g. Vitamin D3'},
     {key:'dose',label:'Dose each time',value:x.dose||'',half:true,placeholder:'e.g. 2,000 IU or 1 scoop'},
     {key:'brand',label:'Brand (optional)',value:x.brand||'',half:true},
-    {key:'times',label:'When',type:'days',labels:SUPP_TIMES.slice(0,5).map(t=>t[1]),value:(x.times||[]).map(t=>SUPP_TIMES.findIndex(y=>y[0]===t))},
-    {key:'freq',label:'How often',type:'select',value:x.freq||'daily',half:true,options:Object.keys(SUPP_FREQ).map(k=>({v:k,l:SUPP_FREQ[k]}))},
+    {key:'times',label:'When (optional)',type:'days',labels:SUPP_TIMES.map(t=>t[1]),value:(x.times||[]).map(t=>SUPP_TIMES.findIndex(y=>y[0]===t))},
+    {key:'freq',label:'How often',type:'select',value:x.freq||'daily',half:true,options:suppFreqOpts()},
     {key:'food',label:'Food',type:'select',value:x.food||'',half:true,options:[{v:'',l:'Doesn\u2019t matter'},{v:'with',l:'With food'},{v:'without',l:'Empty stomach'}]},
     {key:'days',label:'Which days',type:'days',value:x.days||[],showWhen:{key:'freq',vals:['days']}},
     {key:'why',label:'What it\u2019s for (optional)',value:x.why||'',placeholder:'e.g. sleep, recovery'},
-    {key:'start',label:'Taking since',type:'date',value:x.start||todayStr()},
+    {key:'start',label:'Taking since (optional)',type:'date',value:x.start||''},
     {key:'notes',label:'Notes (optional)',type:'textarea',value:x.notes||'',placeholder:'How it feels, side effects, what the label says'}
   ];
 }
@@ -3645,7 +3614,6 @@ const actions={
   'tv-exit'(){exitTV();},
   'qa-back'(){ui.qaMode='main';qaRerender();},
   'qa-mode'(el){ui.qaMode=el.dataset.id;qaRerender();},
-  'qa-supps'(){ui.suppDate=todayStr();ui.view='supps';closeQa();render();window.scrollTo(0,0);},
   'qa-food'(){ui.macroDate=todayStr();ui.view='macros';closeQa();render();window.scrollTo(0,0);},
   'qa-goto'(el){ui.view=el.dataset.id;closeQa();render();window.scrollTo(0,0);},
   'qa-wk-pick'(el){const id=el.dataset.id;closeQa();startSession(id);},
@@ -4365,19 +4333,17 @@ const actions={
   'hdate'(el){ui.habitDate=addDays(ui.habitDate,+el.dataset.id);if(ui.habitDate>todayStr())ui.habitDate=todayStr();render();},
 
   /* supplements */
-  'sdate'(el){ui.suppDate=addDays(ui.suppDate,+el.dataset.id);if(ui.suppDate>todayStr())ui.suppDate=todayStr();render();},
-  'supp-toggle'(el){
-    const day=S().suppLog[ui.suppDate]=S().suppLog[ui.suppDate]||{},id=el.dataset.id,time=el.dataset.time,had=day[id]||[];
-    day[id]=had.includes(time)?had.filter(t=>t!==time):had.concat(time);
-    if(!day[id].length)delete day[id];
-    commit();
+  /* Ready for the next one straight after. Picking certain days needs the full
+     form, to say which. */
+  'supp-quick'(){
+    const v={name:getInput('sp-name'),dose:getInput('sp-dose'),freq:getInput('sp-freq')||'daily'};
+    if(!v.name){toast('Give the supplement a name');return;}
+    if(S().supps.some(x=>x.name.toLowerCase()===v.name.toLowerCase())){toast(v.name+' is already on the list');return;}
+    const save=n=>{S().supps.push(Object.assign({id:uid(),created:todayStr(),brand:'',food:'',why:'',start:'',notes:''},suppFrom(Object.assign({times:[],days:[]},n))));commit();};
+    if(v.freq==='days'){openModal({title:'Add supplement',ok:'Add',fields:suppFields(v),check:suppCheck,onSave:save});return;}
+    save(v);
+    const next=document.getElementById('sp-name');if(next)next.focus();
   },
-  'supp-all'(el){
-    const d=ui.suppDate,time=el.dataset.time,day=S().suppLog[d]=S().suppLog[d]||{};
-    S().supps.forEach(x=>{if(suppDue(x,d)&&suppTimes(x).includes(time)&&!(day[x.id]||[]).includes(time))day[x.id]=(day[x.id]||[]).concat(time);});
-    commit();
-  },
-  'supp-add'(){openModal({title:'Add supplement',ok:'Add',fields:suppFields({}),check:suppCheck,onSave(v){S().supps.push(Object.assign({id:uid(),created:todayStr()},suppFrom(v)));commit();}});},
   'supp-edit'(el){const x=S().supps.find(y=>y.id===el.dataset.id);if(!x)return;openModal({title:'Edit supplement',fields:suppFields(x),check:suppCheck,onSave(v){ClaudeInbox.changeSupp(x,suppFrom(v),todayStr());commit();}});},
   'supp-stop'(el){const x=S().supps.find(y=>y.id===el.dataset.id);if(!x)return;const was=JSON.stringify(x);ClaudeInbox.changeSupp(x,{stopped:x.stopped?'':todayStr()},todayStr());commit();toast(x.stopped?'Stopped '+x.name:'Taking '+x.name+' again',()=>{const i=S().supps.findIndex(y=>y.id===x.id);if(i>=0)S().supps[i]=JSON.parse(was);commit();});},
   'supp-del'(el){const i=S().supps.findIndex(y=>y.id===el.dataset.id);if(i<0)return;const[rm]=S().supps.splice(i,1);commit();toast('Supplement deleted',()=>{S().supps.splice(Math.min(i,S().supps.length),0,rm);commit();});},
