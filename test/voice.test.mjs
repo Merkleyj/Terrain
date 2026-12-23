@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
-import { snapshot, system, toOp, TOOLS, localNow, isGoodbye, phoneKey } from '../supabase/functions/voice/core.js';
+import { snapshot, system, toOp, TOOLS, localNow, isGoodbye, phoneKey, wasAsked } from '../supabase/functions/voice/core.js';
 const require = createRequire(import.meta.url);
 const Voice = require('../laptop/web/voice.js'), Inbox = require('../claude-inbox.js');
 
@@ -27,7 +27,7 @@ test('the snapshot has what matters and never the employer', () => {
   assert.deepStrictEqual(s.finishedThisWeek, ['Done one']);
   assert.deepStrictEqual(s.habits, [{ id: 'h1', name: 'Read', doneToday: true, daysDoneOfLast7: 2 }]);
   assert.strictEqual(s.foodToday.cal, 200);
-  assert.deepStrictEqual(s.goals[0].steps, ['[done] Buy shoes', 'Sign up (due 2027-01-05)']);
+  assert.deepStrictEqual(s.goals[0].steps.map(x => ({ ...x })), [{ id: 's', text: 'Buy shoes', done: true }, { id: 's3', text: 'Sign up', due: '2027-01-05' }]);
   assert.deepStrictEqual(s.projects, [{ name: 'House', openTaskCount: 1, tasks: [{ id: 'k1', text: 'Paint', due: null }] }]);
   assert.ok(!/acme/i.test(JSON.stringify(s)));
 });
@@ -48,7 +48,12 @@ test('Terrain accepts every kind of request Jarvis can make', () => {
   assert.deepStrictEqual(Inbox.apply(s, rows, TODAY), { applied: ids, already: [], rejected: [] });
   const item = s.big3[TODAY].items[0].id, d = toOp('done_big3', { date: TODAY, itemId: item });
   assert.deepStrictEqual(Inbox.apply(s, [{ id: 'z', seq: 99, op: d.op, payload: d.payload }], TODAY).applied, ['z']);
-  assert.deepStrictEqual(TOOLS.map(t => t.name).sort(), [...ids, 'done_big3', 'hand_off'].sort());
+  const edits = [['done_todo', { todoId: 't1', text: 'Later' }], ['remove_todo', { todoId: 'k1', text: 'Paint' }], ['remove_goal_step', { goalId: 'g1', stepId: 's3', text: 'Sign up' }],
+    ['remove_big3', { date: TODAY, text: 'Ship it', with: 'Rest' }]];
+  const more = edits.map(([n, v], i) => { const r = toOp(n, v); assert.ok(!r.error, n + ': ' + r.error); return { id: n, seq: 200 + i, op: r.op, payload: r.payload }; });
+  const got = Inbox.apply(s, more, TODAY);
+  assert.deepStrictEqual([got.applied, got.rejected], [edits.map(e => e[0]), []]);
+  assert.deepStrictEqual(TOOLS.map(t => t.name).sort(), [...ids, ...edits.map(e => e[0]), 'done_big3', 'hand_off'].sort());
 });
 
 test('refuses requests that are malformed, unknown or about the employer', () => {
@@ -56,6 +61,12 @@ test('refuses requests that are malformed, unknown or about the employer', () =>
     ['delete_todo', { todoId: 't1' }], ['constructor', {}], ['log_run', { date: TODAY, mi: NaN, sec: 1 }], ['add_todo', null], ['add_todo', { text: 'Email ACME' }]]) {
     assert.ok(toOp(n, v, 'acme').error, n + JSON.stringify(v));
   }
+});
+
+test('nothing is deleted without a question first', () => {
+  const asked = { role: 'assistant', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'Delete Paint?' }] };
+  assert.ok(wasAsked([{ role: 'user', content: 'Drop paint' }, asked]));
+  assert.ok(!wasAsked([]) && !wasAsked([asked, { role: 'user', content: 'yes?' }]) && !wasAsked([{ role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }]));
 });
 
 test('a handoff is checked like everything else', () => {

@@ -20,7 +20,7 @@
    them by, and the word to leave out. See supabase/claude_voice.sql. */
 import { createClient } from '@supabase/supabase-js';
 import Anthropic from '@anthropic-ai/sdk';
-import { MAX_CHARS, MAX_MESSAGES, isGoodbye, phoneKey, sha256, snapshot, system, TOOLS, toOp } from './core.js';
+import { MAX_CHARS, MAX_MESSAGES, isGoodbye, NEEDS_YES, phoneKey, sha256, snapshot, system, TOOLS, toOp, wasAsked } from './core.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
@@ -36,9 +36,10 @@ const headers = {
 type Message = any;
 type Settings = { key_hash: string; phone_key_hash?: string; name: string; title?: string; exclude: string };
 
-async function runTool(userId: string, name: string, input: unknown, exclude: string) {
+async function runTool(userId: string, name: string, input: unknown, exclude: string, asked: boolean) {
   const r = toOp(name, input, exclude);
   if (r.error) return { error: r.error };
+  if (NEEDS_YES.includes(r.op) && !asked) return { error: 'Not deleted. Say its full name and ask first, then wait for a yes.' };
   if (name === 'hand_off') {
     const { error } = await db.rpc('claude_voice_handoff', { p_task: r.payload.task });
     return error ? { error: 'Could not hand that off' } : { ok: 'Handed off. The answer will come by text.' };
@@ -118,7 +119,7 @@ async function converse(set: Settings, history: Message[], said: string, send: (
     const results = [];
     for (const b of reply.content) {
       if (b.type !== 'tool_use') continue;
-      const out = await runTool(owner, b.name, b.input, set.exclude);
+      const out = await runTool(owner, b.name, b.input, set.exclude, wasAsked(history));
       results.push({ type: 'tool_result', tool_use_id: b.id, content: out.error ?? out.ok, is_error: !!out.error });
       if (out.ok) send({ saved: b.name });
     }
