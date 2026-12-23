@@ -1,5 +1,5 @@
 -- Lets the queue tick or untick a goal step, reword one, edit a goal, and delete
--- a goal you named. To be applied to the live project as "claude_ops_goals".
+-- a goal you named. Applied to the live project as migration "claude_ops_goals".
 alter table public.claude_ops drop constraint claude_ops_op_check;
 alter table public.claude_ops add constraint claude_ops_op_check check (op in (
   'todo.add','todo.update','todo.result','todo.done','todo.remove',
