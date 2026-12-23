@@ -1,7 +1,8 @@
 -- Lets the queue make any edit the pages allow. The requests are defined in
 -- claude-inbox.js (LISTS and below). claude.edit_guide() describes them in
 -- words, so everything that queues requests reads one description. Applied to
--- the live project as migration "claude_ops_items".
+-- the live project as migrations "claude_ops_items" and
+-- "claude_edit_guide_checks".
 alter table public.claude_ops drop constraint claude_ops_op_check;
 alter table public.claude_ops add constraint claude_ops_op_check check (op in (
   'todo.add','todo.update','todo.result','todo.done','todo.remove','goal.add',
@@ -29,6 +30,8 @@ was = the item's words exactly as they are now: its text, name or title. For lis
 in = the id of what it sits in, or a day for food and big3.
 Ids are in terrain_state.data under the key in [brackets]. Dates YYYY-MM-DD, times HH:MM (24 h). null or "" empties an optional field.
 
+After queueing, wait about 10 seconds and read the row's status in public.claude_ops. rejected: it was not saved and note says why; correct it, or say so. pending: Terrain is not open, and it is saved when it next is.
+
 LISTS
 todo [todos] edit only (add with todo.add): text, done, priority high|med|low, due, area, goalId, projectId, kind progress|maintenance, est 5|15|30|60|90 as text, recur, why, dod, focusNotes. recur = null or {f: daily|weekdays|weekly|days|monthly|yearly|int|after, n, days:[0-6], end: never|date|count, endDate, endN}
 project [projects]: name*, color sage|clay|wheat|plum|stone, goalId, area, nextAction
@@ -47,7 +50,7 @@ calendar [meetings]: title*, date*, kind event|appointment|meeting|pto, time, en
 workout [workouts]: name*. Deleting one also deletes its planned days
 exercise [workouts[].exercises] in workout: name*
 alternative [.alts], superset [.supers] in [workoutId, exerciseId]: name*
-session [workoutLog]: workoutId*, date*, sets [{exercise: its name, w: weight, r: reps}]. In an edit: date, sets (replaces all) or addSets
+session [workoutLog]: workoutId*, date*, sets [{exercise: its name, w: weight, r: reps}]. In an edit: date, sets (replaces all) or addSets. The exercise must be one in that workout, or one of its alternatives or supersets; anything else is turned down, so if it isn't there ask which one they mean, or whether to add it to the workout
 planned workout [workoutSched] (date), planned run [runPlan] (date), run [runs] (date): edit or remove only (add with workout.plan, run.plan, run.log). date; planned run also label, miles; run also mi, sec
 food [macroLog[day]] in day, edit or remove only (add with food.log): name, meal, cal, p, c, f
 saved food [savedFoods]: name*, cal*, p, c, f
