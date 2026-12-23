@@ -40,7 +40,7 @@ static class Speech
             c.Model.Kokoro.DataDir = Path.Combine(model, "espeak-ng-data");
             c.Model.Kokoro.Lexicon = Path.Combine(model, "lexicon-gb-en.txt");
             c.Model.Kokoro.Lang = "en";   // espeak's name for British English
-            c.Model.NumThreads = Math.Max(1, Math.Min(6, Environment.ProcessorCount / 2));
+            c.Model.NumThreads = Math.Max(1, Math.Min(6, Environment.ProcessorCount * 3 / 4));
             c.Model.Provider = "cpu";
             c.MaxNumSentences = 1;
             tts = new OfflineTts(c);
