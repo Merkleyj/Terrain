@@ -1,0 +1,8 @@
+The key that starts Jarvis. Examples: F9, Ctrl+Space, Ctrl+Alt+J
+key=F9
+
+The browser Jarvis listens and speaks with: edge or chrome
+browser=edge
+
+Where Jarvis's brain is. Leave this one alone.
+url=https://api.terrain-life.com/functions/v1/voice

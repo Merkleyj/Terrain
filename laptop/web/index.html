@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis • Voice</title>
+<style>
+:root{color-scheme:dark;--ground:#131416;--panel:#1F2124;--ink:#ECEDF0;--soft:#A7AAB0;--accent:163,177,137;--warm:196,140,110}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--ground);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif;padding:20px}
+main{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center}
+#orb{flex:none;width:112px;height:112px;margin:24px;border:0;border-radius:50%;cursor:pointer;background:rgb(var(--accent));box-shadow:0 0 0 12px rgba(var(--accent),.16),0 0 0 28px rgba(var(--accent),.07);transition:background .3s,opacity .3s}
+#orb:focus-visible{outline:2px solid var(--ink);outline-offset:6px}
+body[data-state=idle] #orb{background:#5A5E63;box-shadow:0 0 0 12px rgba(255,255,255,.05)}
+body[data-state=listening] #orb{animation:pulse 2.4s ease-in-out infinite}
+body[data-state=thinking] #orb{animation:pulse 1s ease-in-out infinite;opacity:.65}
+body[data-state=speaking] #orb{animation:pulse .7s ease-in-out infinite;background:rgb(var(--warm))}
+@keyframes pulse{50%{transform:scale(1.07)}}
+@media (prefers-reduced-motion:reduce){#orb{animation:none!important}}
+#state,#you{color:var(--soft)}
+#you,#say{max-width:46ch;overflow-wrap:anywhere}
+#say{font-size:19px;overflow:auto;min-height:0}
+form{display:flex;gap:8px}
+input{flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--panel);border:1px solid #3A3D42;border-radius:10px;padding:10px 12px}
+form button{font:inherit;font-weight:600;color:var(--ground);background:rgb(var(--accent));border:0;border-radius:10px;padding:0 16px;cursor:pointer}
+</style>
+<main>
+  <button id="orb" aria-label="Talk or interrupt"></button>
+  <div id="state" role="status"></div>
+  <div id="you"></div>
+  <div id="say" aria-live="polite"></div>
+</main>
+<form id="form"><input id="typed" aria-label="Type to Jarvis" placeholder="Or type here" autocomplete="off"><button>Send</button></form>
+<script src="voice.js"></script>
+</html>
