@@ -48,6 +48,25 @@ function parse(json){ if(!json)return null; try{return JSON.parse(json);}catch(e
 
 function checksum(str){ var h=5381; for(var i=0;i<str.length;i++)h=((h*33)^str.charCodeAt(i))>>>0; return str.length+':'+h; }
 
+/* Browsers give a site a few megabytes, and every backup is a full copy of the
+   state. Lists the backup keys that may be dropped to make room for a save,
+   first to go first: oldest daily and pre-overwrite copies, then weekly ones,
+   and last the newest pre-overwrite copy, which holds what was just replaced. */
+function expendableBackups(keys,stateKey){
+  var out=[];
+  keys.forEach(function(k){
+    var m;
+    if(k.indexOf(stateKey+':')!==0)return;
+    var rest=k.slice(stateKey.length+1);
+    if((m=/^sync:snap:(\d+):/.exec(rest)))out.push({k:k,at:+m[1],snap:true,rank:0});
+    else if((m=/^bak:(\d{4}-\d\d-\d\d)$/.exec(rest)))out.push({k:k,at:Date.parse(m[1]),rank:0});
+    else if((m=/^wbak:(\d{4}-\d\d-\d\d)$/.exec(rest)))out.push({k:k,at:Date.parse(m[1]),rank:1});
+  });
+  var snaps=out.filter(function(x){return x.snap;}).sort(function(a,b){return b.at-a.at;});
+  if(snaps.length)snaps[0].rank=2;
+  return out.sort(function(a,b){return a.rank-b.rank||a.at-b.at;}).map(function(x){return x.k;});
+}
+
 function createSync(opt){
   var backend=opt.backend, store=opt.store;
   var now=opt.now||function(){return Date.now();};
@@ -275,5 +294,5 @@ function createSync(opt){
   };
 }
 
-return {createSync:createSync, MAX_SNAPSHOTS:MAX_SNAPSHOTS};
+return {createSync:createSync, expendableBackups:expendableBackups, MAX_SNAPSHOTS:MAX_SNAPSHOTS};
 });

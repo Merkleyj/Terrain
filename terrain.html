@@ -704,11 +704,25 @@ const SEED_BUCKET = [{"done": false, "text": "Grand Canyon, Arizona", "cat": "Tr
    Interface is async and returns {key,value,...} objects for compatibility. */
 {
   let ls=null;
-  try{ls=window.localStorage;ls.setItem('__t','1');ls.removeItem('__t');}catch(e){ls=null;}
+  try{ls=window.localStorage;ls.setItem('__t','1');ls.removeItem('__t');}
+  catch(e){try{if(!ls||!ls.length)ls=null;}catch(e2){ls=null;}} // holding data but full is still usable
   if(ls){
     window.storage={
       get:async k=>{const v=ls.getItem('st:'+k);return v==null?null:{key:k,value:v,shared:false};},
-      set:async(k,v)=>{ls.setItem('st:'+k,v);return{key:k,value:v,shared:false}},
+      // Full storage would otherwise stop every save, and stop this device taking
+      // the cloud's copy, so old backups give way one at a time until it fits.
+      set:async(k,v)=>{
+        let spare=null;
+        for(;;){
+          try{ls.setItem('st:'+k,v);break;}
+          catch(e){
+            if(!spare)spare=typeof SyncCore==='undefined'||!SyncCore.expendableBackups?[]:SyncCore.expendableBackups(Object.keys(ls).filter(x=>x.startsWith('st:')).map(x=>x.slice(3)),'life-os:v1').filter(x=>x!==k);
+            if(!spare.length)throw e;
+            ls.removeItem('st:'+spare.shift());
+          }
+        }
+        return{key:k,value:v,shared:false};
+      },
       delete:async k=>{ls.removeItem('st:'+k);return{key:k,deleted:true}},
       list:async p=>({keys:Object.keys(ls).filter(x=>x.startsWith('st:')).map(x=>x.slice(3))})
     };

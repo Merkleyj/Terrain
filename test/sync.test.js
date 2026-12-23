@@ -10,7 +10,7 @@
 */
 const test=require('node:test');
 const assert=require('node:assert');
-const {createSync,MAX_SNAPSHOTS}=require('../sync-core.js');
+const {createSync,expendableBackups,MAX_SNAPSHOTS}=require('../sync-core.js');
 
 /* ---- fakes ------------------------------------------------------------ */
 function makeBackend(initial){
@@ -409,4 +409,14 @@ test('an edit not yet saved is in the backup when another device wins',async()=>
   assert.strictEqual(r.reason,'conflict','said out loud, not silently');
   const snaps=await sync.listSnapshots();
   assert.deepStrictEqual(JSON.parse(await h.store.getMeta(snaps[0].id)).n,['start','just typed']);
+});
+
+test('full storage: oldest backups go first, the state and newest snapshot are safe',()=>{
+  const k='life-os:v1';
+  const at=d=>Date.parse(d);
+  const newest=k+':sync:snap:'+at('2026-12-23')+':bbbbb', old=k+':sync:snap:'+at('2026-12-01')+':aaaaa';
+  assert.deepStrictEqual(
+    expendableBackups([k,k+':bakdate',k+':sync:rev',k+':sync:snaps',k+':sync:dirty',k+':claude-device','other',
+      newest,k+':wbak:2026-11-29',k+':bak:2026-12-20',old,k+':bak:2026-11-30'],k),
+    [k+':bak:2026-11-30',old,k+':bak:2026-12-20',k+':wbak:2026-11-29',newest]);
 });
