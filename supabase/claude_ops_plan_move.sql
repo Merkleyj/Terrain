@@ -1,5 +1,5 @@
--- Lets the queue move a planned workout or run to another day. To be applied to
--- the live project as "claude_ops_plan_move".
+-- Lets the queue move a planned workout or run to another day. Applied to
+-- the live project as migration "claude_ops_plan_move".
 alter table public.claude_ops drop constraint claude_ops_op_check;
 alter table public.claude_ops add constraint claude_ops_op_check check (op in (
   'todo.add','todo.update','todo.result','todo.done','todo.remove','goal.add',
