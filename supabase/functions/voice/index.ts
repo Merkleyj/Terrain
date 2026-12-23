@@ -38,7 +38,7 @@ const headers = {
 
 // deno-lint-ignore no-explicit-any
 type Message = any;
-type Settings = { key_hash: string; phone_key_hash?: string; name: string; title?: string; exclude: string };
+type Settings = { key_hash: string; phone_key_hash?: string; name: string; title?: string; exclude: string; money?: { url: string; apikey: string; key: string } };
 
 async function runTool(userId: string, name: string, input: unknown, exclude: string, asked: boolean) {
   const r = toOp(name, input, exclude);
@@ -64,12 +64,29 @@ async function getSettings() {
   return settings.set;
 }
 
+/* Balances and this month's budget, read-only, straight from Black Ink. Without
+   an answer in good time, the copy in Terrain has to do. */
+async function readMoney(set: Settings) {
+  if (!set.money) return null;
+  try {
+    const r = await fetch(set.money.url, {
+      method: 'POST', signal: AbortSignal.timeout(2500),
+      headers: { apikey: set.money.apikey, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_key: set.money.key }),
+    });
+    if (r.ok) return await r.json();
+    console.error('Black Ink said', r.status);
+  } catch (e) { console.error('Black Ink not read', e instanceof Error ? e.message : e); }
+  return null;
+}
+
 /* How a conversation opens: what is in Terrain now. Null if it can't be read. */
 async function readTerrain(set: Settings): Promise<string | null> {
-  const { data: row, error } = await db.from('terrain_state').select('user_id,data').limit(1).maybeSingle<Message>();
+  const [{ data: row, error }, money] = await Promise.all([
+    db.from('terrain_state').select('user_id,data').limit(1).maybeSingle<Message>(), readMoney(set),
+  ]);
   if (error || !row) return null;
   owner = row.user_id;
-  return '<terrain_snapshot>' + snapshot(JSON.parse(row.data), new Date(), set.exclude) + '</terrain_snapshot>';
+  return '<terrain_snapshot>' + snapshot(JSON.parse(row.data), new Date(), set.exclude, money) + '</terrain_snapshot>';
 }
 const openingBlock = (text: string) => ({ type: 'text', text, cache_control: { type: 'ephemeral' } });
 

@@ -123,3 +123,12 @@ test('balances, debts and bills are there to ask about, without the employer', (
   assert.strictEqual(m.debts[0].balance, 5);
   assert.deepStrictEqual(m.bills, []);
 });
+
+test('live money replaces the copy, and budgets say what is left', () => {
+  const live = { asOf: 'now', accounts: [{ name: 'Checking', value: 11 }], budget: { day: 2, days: 30, categories: [
+    { name: 'Food', budget: 100, spent: 40, subs: [{ name: 'Restaurants', budget: 50, spent: 10 }, { name: 'Acme lunches', budget: 1, spent: 1 }] }, { name: 'Acme', budget: 5, spent: 1 }] } };
+  const m = JSON.parse(snapshot({ money: { asOf: 'old', accounts: [{ name: 'Checking', value: 10 }], debts: [{ name: 'Car' }] } }, new Date(), 'acme', live)).money;
+  assert.deepStrictEqual([m.asOf, m.accounts[0].value, m.debts.length], ['now', 11, 1]);
+  assert.deepStrictEqual(m.budget.categories.map(x => [x.name, x.left, x.subs.length]), [['Food', 60, 1]]);
+  assert.strictEqual(JSON.parse(snapshot({ money: { asOf: 'old' } }, new Date())).money.budget, undefined);
+});
