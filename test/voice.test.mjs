@@ -28,7 +28,7 @@ test('the snapshot has what matters and never the employer', () => {
   assert.deepStrictEqual(s.habits, [{ id: 'h1', name: 'Read', doneToday: true, daysDoneOfLast7: 2 }]);
   assert.strictEqual(s.foodToday.cal, 200);
   assert.deepStrictEqual(s.goals[0].steps.map(x => ({ ...x })), [{ id: 's', text: 'Buy shoes', done: true }, { id: 's3', text: 'Sign up', due: '2027-01-05' }]);
-  assert.deepStrictEqual(s.projects, [{ name: 'House', openTaskCount: 1, tasks: [{ id: 'k1', text: 'Paint', due: null }] }]);
+  assert.deepStrictEqual(s.projects, [{ id: 'p1', name: 'House', openTaskCount: 1, tasks: [{ id: 'k1', text: 'Paint', due: null }] }]);
   assert.ok(!/acme/i.test(JSON.stringify(s)));
 });
 
