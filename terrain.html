@@ -167,6 +167,7 @@ input,select,textarea{font-family:inherit;font-size:14px;color:var(--ink)}
 .sect-head p{margin:0;font-size:13.5px;color:var(--ink-soft)}
 .sect-head .actions{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .hab-grid{grid-template-columns:1.4fr 1fr}
+.supp-add{display:grid;grid-template-columns:1.5fr 1fr 1fr auto;gap:8px}
 .split{grid-template-columns:1.4fr 1fr}
 
 /* Bars */
@@ -510,6 +511,7 @@ button.metachip:hover{border-color:var(--stone);color:var(--ink)}
 .field-row .inp{margin-top:auto}
 .daypick{display:flex;gap:6px;flex-wrap:wrap}
 .daychip{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:9px 0;flex:1;min-width:36px;font-size:13px;font-weight:600;color:var(--ink-soft);cursor:pointer;text-align:center;transition:.13s}
+.daychip.wide{padding:9px 8px;flex:1 1 auto}
 .daychip.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .modal-f{padding:14px 22px 20px;display:flex;gap:9px;justify-content:flex-end;border-top:1px solid var(--line);margin-top:4px}
 
@@ -653,6 +655,9 @@ body.tv-on{overflow:hidden}
   .sect-head p{display:none}
   .sect-head .actions{margin-left:0}
   .hab-grid{grid-template-columns:1fr}
+  .supp-add{grid-template-columns:1fr 1fr}
+  .supp-add .inp:first-child{grid-column:1/-1}
+  .supp-add .btn{grid-column:1/-1;justify-content:center}
   .split{grid-template-columns:1fr}
   .hab-left{order:2}
   .hab-right{order:1}
@@ -757,6 +762,7 @@ const I={
   projects:'<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="12" height="4" rx="1"/><rect x="3" y="16" width="15" height="4" rx="1"/>',
   habits:'<path d="M20 6L9 17l-5-5"/>',
   macros:'<path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 2v10l7 7"/>',
+  supps:'<path d="M10.5 20.5a4.95 4.95 0 0 1-7-7l10-10a4.95 4.95 0 0 1 7 7z"/><path d="M8.5 8.5l7 7"/>',
   bucket:'<path d="M5 8l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12"/><path d="M3 8h18"/><path d="M9 8V5a3 3 0 0 1 6 0v3"/>',
   reading:'<path d="M12 7v14"/><path d="M3 5a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v14a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z"/><path d="M21 5a2 2 0 0 0-2-2h-5a2 2 0 0 0-2 2v14a1 1 0 0 1 1-1h6a2 2 0 0 0 2-2z"/>',
   journal:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
@@ -815,6 +821,7 @@ function defaults(){
     habitLog:{},
     macroGoals:{cal:2200,p:170,c:220,f:70},
     macroLog:{},
+    supps:[],
     bucket:(SEED_BUCKET||[]).map(b=>({id:uid(),text:b.text,cat:b.cat,done:!!b.done})),
     workouts:[],workoutLog:[],workoutSched:[],
     runs:[],runPlan:[],
@@ -863,13 +870,14 @@ const Store={
   ensure(){
     const s=this.state;
     if(!s.v)s.v=1;
-    ['todos','goals','projects','habits','bucket','reading','journal','workouts','workoutLog','workoutSched','runs','runPlan','assets','debts','nwSnaps','budgetCats','spend','savings','bills','wins','sleepLog','skills','inbox','meetings'].forEach(k=>{if(!Array.isArray(s[k]))s[k]=[];});
+    ['todos','goals','projects','habits','bucket','reading','journal','workouts','workoutLog','workoutSched','runs','runPlan','assets','debts','nwSnaps','budgetCats','spend','savings','bills','wins','sleepLog','skills','inbox','meetings','supps'].forEach(k=>{if(!Array.isArray(s[k]))s[k]=[];});
     s.goals.forEach(g=>{delete g.nextAction;}); // next action is now always automatic (first open step)
     // A project task's goal and life area always come from its project — the
     // project is what's linked to the goal, so per-task overrides would only
     // let a task drift onto a goal its own project isn't working toward.
     s.projects.forEach(p=>(p.tasks||[]).forEach(t=>{t.goalId=p.goalId||'';t.area=p.area||'';}));
     if(!s.big3||typeof s.big3!=='object')s.big3={};
+    delete s.suppLog; // a daily tick list, dropped the day it arrived
     if(!s.goalHist||typeof s.goalHist!=='object')s.goalHist={};
     ['focusLog','savedFoods','savedMeals'].forEach(k=>{if(!Array.isArray(s[k]))s[k]=[];});
     if(!Array.isArray(s.areas)||!s.areas.length)s.areas=[['career','Career'],['health','Health'],['finance','Finance'],['relationships','Relationships'],['growth','Personal Growth'],['home','Home'],['adventure','Adventure'],['recreation','Recreation']].map(a=>({id:a[0],name:a[1],hidden:false}));
@@ -927,7 +935,7 @@ const Store={
     if(typeof s.settings.lastBackup!=='string')s.settings.lastBackup='';
     if(!s.settings.goalWeights)s.settings.goalWeights={steps:30,projects:40,tasks:30};
     delete s.settings.scoreWeights;   // balanced scorecard removed
-    const defTabs={calendar:true,inbox:true,todo:true,habits:true,workouts:true,running:true,sleep:true,macros:true,vision:true,goals:true,projects:true,skills:true,networth:true,savings:true,bills:true,achievements:true,bucket:true,reading:true,journal:true,review:true,areas:true,next:true};
+    const defTabs={calendar:true,inbox:true,todo:true,habits:true,workouts:true,running:true,sleep:true,macros:true,supps:true,vision:true,goals:true,projects:true,skills:true,networth:true,savings:true,bills:true,achievements:true,bucket:true,reading:true,journal:true,review:true,areas:true,next:true};
     s.settings.tabs=Object.assign({},defTabs,s.settings.tabs||{});
     s.reading.forEach(r=>{
       if(typeof r.link!=='string')r.link='';
@@ -1047,6 +1055,7 @@ const NAV=[
   {id:'running',label:'Running',icon:'route'},
   {id:'sleep',label:'Sleep & Recovery',icon:'moon'},
   {id:'macros',label:'Macros',icon:'macros'},
+  {id:'supps',label:'Supplements',icon:'supps'},
   {sec:'Finance'},
   {id:'networth',label:'Net Worth',icon:'networth'},
   {id:'savings',label:'Savings Goals',icon:'savings'},
@@ -1058,7 +1067,7 @@ const NAV=[
   {id:'journal',label:'Reflection',icon:'journal'},
   {id:'review',label:'Weekly Review',icon:'clipboard'}
 ];
-const TITLES={overview:'Overview',calendar:'Calendar',todo:'To-Do',habits:'Daily Checklist',macros:'Macro Tracker',workouts:'Workouts',running:'Running',sleep:'Sleep & Recovery',vision:'Vision & Identity',skills:'Learning & Skills',achievements:'Achievements',goals:'Goals',projects:'Projects',networth:'Net Worth',savings:'Savings Goals',bills:'Bills & Subscriptions',bucket:'Bucket List',reading:'Reading & Podcasts',journal:'Reflection & Journal',inbox:'Inbox',review:'Weekly Review',areas:'Life Areas',next:'Next Actions',settings:'Settings'};
+const TITLES={overview:'Overview',calendar:'Calendar',todo:'To-Do',habits:'Daily Checklist',macros:'Macro Tracker',supps:'Supplements',workouts:'Workouts',running:'Running',sleep:'Sleep & Recovery',vision:'Vision & Identity',skills:'Learning & Skills',achievements:'Achievements',goals:'Goals',projects:'Projects',networth:'Net Worth',savings:'Savings Goals',bills:'Bills & Subscriptions',bucket:'Bucket List',reading:'Reading & Podcasts',journal:'Reflection & Journal',inbox:'Inbox',review:'Weekly Review',areas:'Life Areas',next:'Next Actions',settings:'Settings'};
 
 /* ---------- render root shell ---------- */
 function navItemBtn(n){
@@ -2420,6 +2429,59 @@ function vMacros(){
     (log.length?'<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap">'+log.map(f=>'<button class="chip" data-act="sfood-save" data-id="'+f.id+'" title="Save as reusable food">'+svg(I.plus)+' Save \u201c'+esc(f.name)+'\u201d</button>').join('')+'</div>':'')+'</div>';
 }
 
+/* ---------- VIEW: SUPPLEMENTS ----------
+   A list of what you take, how much and how often. Nothing to tick each day. A
+   changed dose or timing is kept in the supplement's changes, so its effect can
+   be looked at. */
+const SUPP_TIMES=[['morning','Morning'],['midday','Midday'],['workout','Workout'],['evening','Evening'],['bed','Bedtime']];
+const SUPP_FREQ={daily:'Daily',alternate:'Every other day',days:'Certain days',weekly:'Once a week',needed:'As needed'};
+const SUPP_FOOD={'':'','with':'with food',without:'on an empty stomach'};
+const suppFreqOpts=()=>Object.keys(SUPP_FREQ).map(k=>({v:k,l:SUPP_FREQ[k]}));
+function suppPlan(x){
+  const often=x.freq==='days'?(x.days||[]).map(i=>DOW[i].slice(0,3)).join(', '):SUPP_FREQ[x.freq];
+  const at=SUPP_TIMES.filter(t=>(x.times||[]).includes(t[0])).map(t=>t[1].toLowerCase()).join(' + ');
+  return [x.dose,often,at,SUPP_FOOD[x.food||'']].filter(Boolean).join(' \u00b7 ');
+}
+function vSupps(){
+  const all=S().supps,now=all.filter(x=>!x.stopped),old=all.filter(x=>x.stopped);
+  const head='<div class="sect-head"><div class="lead"><h2>Supplements</h2><p>Everything you take and how often. Enter each one once, and change it only when something changes.</p></div></div>';
+  const add='<div class="card" style="margin-bottom:16px"><div class="supp-add"><input class="inp" id="sp-name" placeholder="Supplement" aria-label="Supplement" data-enter="supp-quick"><input class="inp" id="sp-dose" placeholder="Dose (optional)" aria-label="Dose" data-enter="supp-quick">'+
+    '<select class="inp" id="sp-freq" aria-label="How often">'+suppFreqOpts().map(o=>'<option value="'+o.v+'">'+o.l+'</option>').join('')+'</select><button class="btn primary" data-act="supp-quick">'+svg(I.plus)+'Add</button></div></div>';
+  const line=x=>{
+    const last=(x.changes||[])[(x.changes||[]).length-1];
+    const when=x.stopped?'Stopped '+fmtD(x.stopped):[x.start?'Since '+fmtD(x.start)+', '+x.start.slice(0,4):'',last?'Changed '+fmtD(last.date)+(last.dose&&last.dose!==x.dose?' from '+last.dose:''):''].filter(Boolean).join(' \u00b7 ');
+    return '<div class="row"><div class="txt"><div class="t">'+esc(x.name)+(x.brand?' <span class="faint" style="font-weight:400">'+esc(x.brand)+'</span>':'')+'</div><div class="sub">'+esc(suppPlan(x))+'</div>'+
+      (x.why?'<div class="sub">For: '+esc(x.why)+'</div>':'')+
+      (x.notes?'<div class="sub" style="white-space:pre-wrap">'+esc(x.notes)+'</div>':'')+
+      (when?'<div class="sub">'+esc(when)+'</div>':'')+'</div>'+
+      '<button class="btn ghost sm" data-act="supp-stop" data-id="'+x.id+'">'+(x.stopped?'Restart':'Stop')+'</button>'+
+      '<button class="icon-btn" data-act="supp-edit" data-id="'+x.id+'" aria-label="Edit '+esc(x.name)+'">'+svg(I.edit)+'</button><button class="icon-btn del" data-act="supp-del" data-id="'+x.id+'" aria-label="Delete '+esc(x.name)+'">'+svg(I.trash)+'</button></div>';
+  };
+  return head+add+'<div class="card"><div class="card-h"><h3>What I take</h3><span class="spacer mono faint" style="font-size:12px">'+now.length+'</span></div>'+
+    (now.length?now.map(line).join(''):emptyBox('Nothing here yet. Add what you take above, one at a time.','supps'))+
+    (old.length?'<div class="eyebrow" style="margin-top:16px">Stopped</div>'+old.map(line).join(''):'')+'</div>';
+}
+function suppFields(x){
+  return [
+    {key:'name',label:'Supplement',value:x.name||'',placeholder:'e.g. Vitamin D3'},
+    {key:'dose',label:'Dose each time',value:x.dose||'',half:true,placeholder:'e.g. 2,000 IU or 1 scoop'},
+    {key:'brand',label:'Brand (optional)',value:x.brand||'',half:true},
+    {key:'times',label:'When (optional)',type:'days',labels:SUPP_TIMES.map(t=>t[1]),value:(x.times||[]).map(t=>SUPP_TIMES.findIndex(y=>y[0]===t))},
+    {key:'freq',label:'How often',type:'select',value:x.freq||'daily',half:true,options:suppFreqOpts()},
+    {key:'food',label:'Food',type:'select',value:x.food||'',half:true,options:[{v:'',l:'Doesn\u2019t matter'},{v:'with',l:'With food'},{v:'without',l:'Empty stomach'}]},
+    {key:'days',label:'Which days',type:'days',value:x.days||[],showWhen:{key:'freq',vals:['days']}},
+    {key:'why',label:'What it\u2019s for (optional)',value:x.why||'',placeholder:'e.g. sleep, recovery'},
+    {key:'start',label:'Taking since (optional)',type:'date',value:x.start||''},
+    {key:'notes',label:'Notes (optional)',type:'textarea',value:x.notes||'',placeholder:'How it feels, side effects, what the label says'}
+  ];
+}
+function suppCheck(v){
+  if(!v.name)return 'Give the supplement a name';
+  if(v.freq==='days'&&!v.days.length)return 'Pick at least one day';
+  return '';
+}
+function suppFrom(v){return Object.assign(v,{times:v.times.map(i=>SUPP_TIMES[i][0]),days:v.freq==='days'?v.days:[]});}
+
 /* ---------- VIEW: BUCKET ---------- */
 // Categories you can file an item under: the ones already in use, plus the
 // standard set, so the picker still works when the list is empty.
@@ -3347,7 +3409,7 @@ function vSettings(){
   '</div></div>';
 }
 
-const VIEWS={overview:vOverview,calendar:vCalendar,todo:vTodo,goals:vGoals,projects:vProjects,habits:vHabits,macros:vMacros,bucket:vBucket,reading:vReading,journal:vJournal,workouts:vWorkouts,running:vRunning,sleep:vSleep,inbox:vInbox,review:vReview,areas:vAreas,next:vNext,vision:vVision,skills:vSkills,achievements:vAchievements,networth:vNetWorth,savings:vSavings,bills:vBills,settings:vSettings};
+const VIEWS={overview:vOverview,calendar:vCalendar,todo:vTodo,goals:vGoals,projects:vProjects,habits:vHabits,macros:vMacros,supps:vSupps,bucket:vBucket,reading:vReading,journal:vJournal,workouts:vWorkouts,running:vRunning,sleep:vSleep,inbox:vInbox,review:vReview,areas:vAreas,next:vNext,vision:vVision,skills:vSkills,achievements:vAchievements,networth:vNetWorth,savings:vSavings,bills:vBills,settings:vSettings};
 
 /* ---------- RICH TEXT ---------- */
 // A small formatting-capable editor (bold / italic / underline) used for long
@@ -3428,7 +3490,7 @@ document.addEventListener('paste',e=>{
 });
 
 /* ---------- MODAL ---------- */
-let modalSave=null,modalChange=null;
+let modalSave=null,modalCheck=null,modalChange=null;
 // Set another field's value from inside an onChange hook (used for cascades
 // like project → goal → life area).
 function setModalField(key,val){const e=document.querySelector('#modal-root [data-k="'+key+'"]');if(e&&val!=null&&e.value!==val)e.value=val;}
@@ -3469,6 +3531,7 @@ function refreshSpanPreview(){
 function openModal(opts){
   modalSave=opts.onSave;
   modalChange=opts.onChange||null;
+  modalCheck=opts.check||null; // returns what is wrong, to keep the form open
   const fields=opts.fields.map(fl=>{
     let inp;
     if(fl.type==='spanpreview')inp='<div class="span-prev" data-spanpreview="'+(fl.startKey||'date')+'" data-spanend="'+(fl.endKey||'endDate')+'"></div>';
@@ -3478,7 +3541,7 @@ function openModal(opts){
     else if(fl.type==='rich')inp=richEditor(fl.key,fl.value||'',fl.placeholder);
     else if(fl.type==='textarea')inp='<textarea class="inp" data-k="'+fl.key+'" placeholder="'+esc(fl.placeholder||'')+'">'+esc(fl.value||'')+'</textarea>';
     else if(fl.type==='select')inp='<select class="inp" data-k="'+fl.key+'">'+fl.options.map(o=>'<option value="'+esc(o.v)+'"'+(String(fl.value)===String(o.v)?' selected':'')+'>'+esc(o.l)+'</option>').join('')+'</select>';
-    else if(fl.type==='days')inp='<div class="daypick" data-k="'+fl.key+'">'+['Su','Mo','Tu','We','Th','Fr','Sa'].map((d,i)=>'<button type="button" class="daychip'+((fl.value||[]).indexOf(i)>=0?' on':'')+'" data-act="daychip" data-d="'+i+'">'+d+'</button>').join('')+'</div>';
+    else if(fl.type==='days')inp='<div class="daypick" data-k="'+fl.key+'">'+(fl.labels||['Su','Mo','Tu','We','Th','Fr','Sa']).map((d,i)=>'<button type="button" class="daychip'+(fl.labels?' wide':'')+((fl.value||[]).indexOf(i)>=0?' on':'')+'" data-act="daychip" data-d="'+i+'">'+d+'</button>').join('')+'</div>';
     else inp='<input class="inp" data-k="'+fl.key+'" type="'+(fl.type||'text')+'" value="'+esc(fl.value==null?'':fl.value)+'" placeholder="'+esc(fl.placeholder||'')+'"'+(fl.type==='number'?' inputmode="'+(fl.dec?'decimal':'numeric')+'" step="'+(fl.dec?'any':'1')+'"':'')+'>';
     return '<div class="field'+(fl.half?' half':'')+'"'+(fl.showWhen?' data-cond-key="'+fl.showWhen.key+'" data-cond-vals="'+fl.showWhen.vals.join('|')+'"':'')+'>'+(fl.label?'<label>'+esc(fl.label)+'</label>':'')+inp+'</div>';
   });
@@ -3494,7 +3557,7 @@ function openModal(opts){
   refreshSpanPreview();
   const first=$('#modal-root .inp');if(first)setTimeout(()=>first.focus(),40);
 }
-function closeModal(){$('#modal-root').innerHTML='';modalSave=null;modalChange=null;}
+function closeModal(){$('#modal-root').innerHTML='';modalSave=null;modalChange=null;modalCheck=null;}
 function collectModal(){const vals={};document.querySelectorAll('#modal-root [data-k]').forEach(e=>{if(e.classList.contains('daypick'))vals[e.dataset.k]=[...e.querySelectorAll('.daychip.on')].map(c=>+c.dataset.d);else if(e.hasAttribute('data-rte'))vals[e.dataset.k]=sanitizeRich(e.innerHTML);else vals[e.dataset.k]=e.value.trim();});return vals;}
 // show/hide modal fields tagged with showWhen based on a controlling field's value
 function applyModalConds(){
@@ -4269,6 +4332,22 @@ const actions={
   'habit-toggle'(el){const d=ui.habitDate;if(!S().habitLog[d])S().habitLog[d]={};const log=S().habitLog[d];log[el.dataset.id]=!log[el.dataset.id];if(!log[el.dataset.id])delete log[el.dataset.id];commit();},
   'hdate'(el){ui.habitDate=addDays(ui.habitDate,+el.dataset.id);if(ui.habitDate>todayStr())ui.habitDate=todayStr();render();},
 
+  /* supplements */
+  /* Ready for the next one straight after. Picking certain days needs the full
+     form, to say which. */
+  'supp-quick'(){
+    const v={name:getInput('sp-name'),dose:getInput('sp-dose'),freq:getInput('sp-freq')||'daily'};
+    if(!v.name){toast('Give the supplement a name');return;}
+    if(S().supps.some(x=>x.name.toLowerCase()===v.name.toLowerCase())){toast(v.name+' is already on the list');return;}
+    const save=n=>{S().supps.push(Object.assign({id:uid(),created:todayStr(),brand:'',food:'',why:'',start:'',notes:''},suppFrom(Object.assign({times:[],days:[]},n))));commit();};
+    if(v.freq==='days'){openModal({title:'Add supplement',ok:'Add',fields:suppFields(v),check:suppCheck,onSave:save});return;}
+    save(v);
+    const next=document.getElementById('sp-name');if(next)next.focus();
+  },
+  'supp-edit'(el){const x=S().supps.find(y=>y.id===el.dataset.id);if(!x)return;openModal({title:'Edit supplement',fields:suppFields(x),check:suppCheck,onSave(v){ClaudeInbox.changeSupp(x,suppFrom(v),todayStr());commit();}});},
+  'supp-stop'(el){const x=S().supps.find(y=>y.id===el.dataset.id);if(!x)return;const was=JSON.stringify(x);ClaudeInbox.changeSupp(x,{stopped:x.stopped?'':todayStr()},todayStr());commit();toast(x.stopped?'Stopped '+x.name:'Taking '+x.name+' again',()=>{const i=S().supps.findIndex(y=>y.id===x.id);if(i>=0)S().supps[i]=JSON.parse(was);commit();});},
+  'supp-del'(el){const i=S().supps.findIndex(y=>y.id===el.dataset.id);if(i<0)return;const[rm]=S().supps.splice(i,1);commit();toast('Supplement deleted',()=>{S().supps.splice(Math.min(i,S().supps.length),0,rm);commit();});},
+
   /* macros */
   'macro-goals'(){const g=S().macroGoals;openModal({title:'Daily targets',fields:[
     {key:'cal',label:'Calories (kcal)',type:'number',dec:true,value:g.cal,half:true},
@@ -4343,7 +4422,7 @@ const actions={
   'jrnl-filter'(el){ui.jrnlFilter=el.dataset.id;render();},
 
   /* modal + toast */
-  'modal-ok'(){const fn=modalSave;const vals=collectModal();closeModal();if(fn)fn(vals);},
+  'modal-ok'(){const fn=modalSave;const vals=collectModal();const bad=modalCheck&&modalCheck(vals);if(bad){toast(bad);return;}closeModal();if(fn)fn(vals);},
   'modal-cancel'(){closeModal();},
   'daychip'(el){el.classList.toggle('on');},
   'modal-bg'(el,e){if(e.target.classList.contains('overlay'))closeModal();},
@@ -4661,14 +4740,16 @@ const Sync={
     const saved=await window.storage.get(devKey).catch(()=>null);
     let dev=saved&&saved.value;
     if(!dev){dev=Date.now().toString(36)+Math.random().toString(36).slice(2,10);await window.storage.set(devKey,dev);}
-    const r=await this.sb.rpc('claim_claude_ops',{p_device:dev});
+    // 'u:' marks a page that updates itself. The database gives nothing to older
+    // pages, which would turn down requests they don't know.
+    const r=await this.sb.rpc('claim_claude_ops',{p_device:'u:'+dev});
     if(r.error||!r.data||!r.data.length)return true;
     const remote=await this.backend.fetch();
     if(!remote||!(await ready()))return false;
     if(remote.rev!==await core.getBase())await core.onRemote(remote);
     if(!(await ready())||remote.rev!==await core.getBase())return false;
     if(uid!==this.uid||!this.claudeQuiet())return true;
-    const out=ClaudeInbox.apply(Store.state,r.data,todayStr(),{complete:completeTodo});
+    const out=ClaudeInbox.apply(Store.state,r.data,todayStr(),{complete:completeTodo,nextBill:billNext,planRuns:genPlan,worth:()=>({a:sumAssets(),d:sumDebts()})});
     if(out.applied.length){
       out.applied.forEach(id=>this._unreported.add(id));
       commit();
