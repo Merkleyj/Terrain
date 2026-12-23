@@ -307,3 +307,39 @@ test('a goal step can carry a due date, and keeps one you changed',()=>{
   assert.strictEqual(s.goals[0].steps[0].text,'Book');
   assert.deepStrictEqual(s.goals[1].steps.map(x=>[x.text,x.due]),[['Plain',null],['Dated','2030-04-01']]);
 });
+
+test('ticks, unticks and rewords a goal step you name',()=>{
+  const s=base();
+  s.goals[0].steps=[{id:'s1',text:'Book',done:false,due:'2030-02-01'},{id:'s2',text:'Old',done:true,completedAt:'2030-01-02'}];
+  const step=(id,name,stepId,more)=>op(id,name,{goalId:'g1',stepId,...more});
+  const r=apply(s,[step('a','goal.step.done','s1',{text:'book'}),step('b','goal.step.done','s2',{text:'Old',undo:true}),
+    step('c','goal.step.edit','s1',{text:'Book',newText:' Book flights '}),
+    step('d','goal.step.done','s1',{text:'Book flights'}),step('e','goal.step.done','s2',{text:'Old',undo:true}),
+    step('f','goal.step.done','s2',{text:'Other'}),step('g','goal.step.done','nope',{text:'Old'}),
+    step('h','goal.step.edit','s2',{text:'Old',newText:' '}),step('i','goal.step.edit','s2',{newText:'New'})],DAY);
+  assert.deepStrictEqual(r.applied,['a','b','c']);
+  assert.strictEqual(r.rejected.length,6);
+  assert.deepStrictEqual(s.goals[0].steps,[{id:'s1',text:'Book flights',done:true,due:'2030-02-01',completedAt:DAY},{id:'s2',text:'Old',done:false}]);
+});
+
+test('edits only what is mentioned on a goal, or nothing if part of it is wrong',()=>{
+  const s=base();Object.assign(s.goals[0],{target:'2030-06-01',why:'Because'});
+  const up=(id,p)=>op(id,'goal.update',{goalId:'g1',title:'Goal',...p});
+  let r=apply(s,[up('a',{target:null}),up('b',{why:'Better',area:''}),up('c',{newTitle:'Bad',target:'2030-02-31'}),
+    up('d',{newTitle:'Bad',area:'nope'}),up('e',{}),up('f',{newTitle:' '}),up('g',{title:'Wrong',why:'x'})],DAY);
+  assert.deepStrictEqual(r.applied,['a','b']);
+  assert.strictEqual(r.rejected.length,5);
+  assert.deepStrictEqual(s.goals[0],{id:'g1',title:'Goal',area:'',steps:[],target:null,why:'Better'});
+  r=apply(s,[up('h',{newTitle:'Renamed',target:'2030-07-01',area:'home'})],DAY);
+  assert.deepStrictEqual([s.goals[0].title,s.goals[0].target,s.goals[0].area],['Renamed','2030-07-01','home']);
+});
+
+test('deletes a goal only by its own title, keeps a copy and leaves linked work alone',()=>{
+  const s=base(),was=s.goals[0];
+  const r=apply(s,[op('a','goal.remove',{goalId:'g1'}),op('b','goal.remove',{goalId:'g1',title:'Other'}),
+    op('c','goal.remove',{goalId:'g1',title:'goal'}),op('d','goal.remove',{goalId:'g1',title:'Goal'})],DAY);
+  assert.deepStrictEqual(r.applied,['c']);
+  assert.deepStrictEqual(s.goals,[]);
+  assert.deepStrictEqual(s.claudeRemoved,[{at:DAY,from:'goals',item:was}]);
+  assert.deepStrictEqual([s.projects.length,s.todos.length],[1,2]);
+});

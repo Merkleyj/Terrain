@@ -18,11 +18,13 @@
    you did, something you ate, a run, a workout, answers to the weekly review. Those only ever add to what is there.
    money.update carries a short summary from Black Ink. It replaces the summary
    before it, never anything you entered.
-   Four requests go further, and are only for something you asked for by name:
-   todo.done checks one off, todo.remove, goal.step.remove and big3.remove take
-   one out. Each must repeat the item's own words, so a wrong id cannot hit the
-   wrong item. The last deleted to-dos and steps are kept in state.claudeRemoved.
-   Nothing here can undo a tick or delete anything else.
+   Some requests go further, and are only for something you asked for by name:
+   todo.done and goal.step.done check one off, goal.update and goal.step.edit
+   change a goal or reword a step, and todo.remove, goal.step.remove,
+   goal.remove and big3.remove take one out. Each must repeat the item's own
+   words, so a wrong id cannot hit the wrong item. The last deleted to-dos,
+   steps and goals are kept in state.claudeRemoved. Only a goal step can be
+   unticked, and nothing else can be deleted.
 */
 (function(root,factory){
   if(typeof module==='object'&&module.exports)module.exports=factory();
@@ -106,6 +108,13 @@ function openTodo(s,id){
   return t;
 }
 function named(x,text){ if(!same(x.text,str(text,1e6)))reject('That is not what the item says'); return x; }
+function goalOf(s,p){ return byId(s.goals,p.goalId)||reject('That goal no longer exists'); }
+function namedGoal(s,p){
+  var g=goalOf(s,p);
+  if(!same(g.title,str(p.title,1e6)))reject('That is not what the goal is called');
+  return g;
+}
+function namedStep(g,p){ return named(byId(g.steps,p.stepId)||reject('That step no longer exists'),p.text); }
 function keepRemoved(s,x,from,today){
   s.claudeRemoved=(s.claudeRemoved||[]).concat({at:today,from:from,item:x}).slice(-MAX_REMOVED);
 }
@@ -179,7 +188,7 @@ var OPS={
   /* Adds a step. With stepId it sets the due date of a step you have, under the
      same rule as a to-do: only if the date is still the one Claude saw. */
   'goal.step':function(s,p,id){
-    var g=byId(s.goals,p.goalId)||reject('That goal no longer exists');
+    var g=goalOf(s,p);
     if(p.stepId){
       var st=byId(g.steps,p.stepId)||reject('That step no longer exists');
       if(st.done)reject('That step is already done');
@@ -192,10 +201,40 @@ var OPS={
     (g.steps=g.steps||[]).push({id:id,text:text,due:date(p.due),done:false,claude:true});
   },
   'goal.step.remove':function(s,p,id,today){
-    var g=byId(s.goals,p.goalId)||reject('That goal no longer exists');
-    var st=named(byId(g.steps,p.stepId)||reject('That step no longer exists'),p.text);
+    var g=goalOf(s,p),st=namedStep(g,p);
     g.steps=g.steps.filter(function(x){return x!==st;});
     keepRemoved(s,st,g.id,today);
+  },
+  /* Ticks a step, or with undo unticks it, as the page's own checkbox does. */
+  'goal.step.done':function(s,p,id,today){
+    var st=namedStep(goalOf(s,p),p),undo=p.undo===true;
+    if(!!st.done!==undo)reject(undo?'That step is not done':'That step is already done');
+    st.done=!undo;
+    if(undo)delete st.completedAt;else st.completedAt=today;
+  },
+  'goal.step.edit':function(s,p){
+    var st=namedStep(goalOf(s,p),p);
+    st.text=str(p.newText,MAX_TEXT)||reject('No new wording');
+  },
+  /* Changes only what the request mentions. Everything is checked first, so a
+     bad date or area changes nothing. */
+  'goal.update':function(s,p){
+    var g=namedGoal(s,p),to={};
+    if(has(p,'newTitle'))to.title=str(p.newTitle,MAX_TEXT)||reject('No new title');
+    if(has(p,'target'))to.target=date(p.target);
+    if(has(p,'why'))to.why=str(p.why,MAX_NOTE);
+    if(has(p,'area')){
+      to.area=area(s,p.area);
+      if(p.area&&!to.area)reject('That life area does not exist');
+    }
+    if(!Object.keys(to).length)reject('Nothing to change');
+    Object.assign(g,to);
+  },
+  /* Like deleting it on the page: projects and to-dos linked to it stay. */
+  'goal.remove':function(s,p,id,today){
+    var g=namedGoal(s,p);
+    s.goals=s.goals.filter(function(x){return x!==g;});
+    keepRemoved(s,g,'goals',today);
   },
   /* Fills the empty places in a day's Big 3. What you wrote yourself stays, and
      if they do not all fit none are added, so nothing is dropped silently. */
