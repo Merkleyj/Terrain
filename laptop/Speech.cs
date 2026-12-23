@@ -26,7 +26,7 @@ static class Speech
         try { SetDllDirectory(where); } catch (EntryPointNotFoundException) { } catch (DllNotFoundException) { }
     }
 
-    // Takes a few seconds the first time, so it starts when the key is pressed.
+    // Takes a few seconds, so Jarvis does it as soon as it starts.
     public static void Load()
     {
         lock (gate)
@@ -54,18 +54,21 @@ static class Speech
         {
             Load();
             var audio = tts.Generate(text, speed, George);
-            try { return Wav(audio.Samples, audio.SampleRate); } finally { audio.Dispose(); }
+            // A sentence ends in a breath. A piece of one runs straight on.
+            string t = text.TrimEnd('"', '\'', ')', ' ');
+            bool ends = t.EndsWith(".") || t.EndsWith("!") || t.EndsWith("?");
+            try { return Wav(audio.Samples, audio.SampleRate, ends ? 0.2f : 0.05f); } finally { audio.Dispose(); }
         }
     }
 
-    static byte[] Wav(float[] samples, int rate)
+    static byte[] Wav(float[] samples, int rate, float tail)
     {
         // The model leaves silence at both ends, which would sound like dawdling.
         int from = 0, to = samples.Length;
         while (from < to && Math.Abs(samples[from]) < 0.01f) from++;
         while (to > from && Math.Abs(samples[to - 1]) < 0.01f) to--;
         from = Math.Max(0, from - rate / 50);
-        to = Math.Min(samples.Length, to + rate / 5);
+        to = Math.Min(samples.Length, to + (int)(rate * tail));
         int bytes = (to - from) * 2;
         using (var m = new MemoryStream(44 + bytes))
         using (var w = new BinaryWriter(m))

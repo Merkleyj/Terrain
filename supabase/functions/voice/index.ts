@@ -7,6 +7,10 @@
    The laptop keeps the conversation and sends it back whole. It must only ever
    be added to: Claude refuses a history whose earlier turns were changed.
 
+   POST {warm: true} when the laptop's key is pressed, while the owner is still
+   speaking: it reads Terrain, has Claude read it too, and returns {opening} to
+   send back with the first words, so that the answer starts sooner.
+
    The iPhone Shortcut sends only {said}, with the phone's own key, and gets the
    answer as plain text to speak. An empty answer means the conversation is over.
    Its conversation is kept in claude_voice_chat, because a Shortcut can't.
@@ -25,6 +29,7 @@ const headers = {
   'Access-Control-Allow-Origin': 'http://localhost:47821',
   'Access-Control-Allow-Headers': 'authorization, content-type',
   'Access-Control-Allow-Methods': 'POST',
+  'Access-Control-Max-Age': '7200',
 };
 
 // deno-lint-ignore no-explicit-any
@@ -42,30 +47,67 @@ async function runTool(userId: string, name: string, input: unknown, exclude: st
   return error ? { error: 'Could not save that' } : { ok: 'Queued for Terrain' };
 }
 
-async function converse(set: Settings, history: Message[], said: string, send: (v: Message) => void, signal: AbortSignal, phone = false) {
+/* The settings and the owner's id hardly change, so a busy function keeps them
+   for a minute instead of asking the database before every answer. */
+let settings: { at: number; set: Settings } | undefined, owner = '';
+async function getSettings() {
+  if (settings && Date.now() - settings.at < 60_000) return settings.set;
+  const { data, error } = await db.rpc('claude_voice_settings');
+  // Without the word to leave out, it could not be left out, so do not start.
+  if (error || !data?.key_hash || !data.name || !data.exclude) return null;
+  settings = { at: Date.now(), set: data };
+  return settings.set;
+}
+
+/* How a conversation opens: what is in Terrain now. Null if it can't be read. */
+async function readTerrain(set: Settings): Promise<string | null> {
+  const { data: row, error } = await db.from('terrain_state').select('user_id,data').limit(1).maybeSingle<Message>();
+  if (error || !row) return null;
+  owner = row.user_id;
+  return '<terrain_snapshot>' + snapshot(JSON.parse(row.data), new Date(), set.exclude) + '</terrain_snapshot>';
+}
+const openingBlock = (text: string) => ({ type: 'text', text, cache_control: { type: 'ephemeral' } });
+
+/* The parts of a request that decide whether Claude has already read it. */
+const request = (set: Settings, phone: boolean): Message => ({
+  model: 'claude-opus-5-6', system: system(set.name, phone, set.title), tools: TOOLS,
+  output_config: { effort: 'low' }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+});
+
+async function warm(set: Settings) {
+  const opening = await readTerrain(set);
+  if (!opening) return null;
+  try {
+    await new Anthropic().beta.messages.create({ ...request(set, false), max_tokens: 0, messages: [{ role: 'user', content: [openingBlock(opening)] }] });
+  } catch (e) { console.error('voice warm-up failed', e instanceof Error ? e.message : e); }
+  return opening;
+}
+
+async function converse(set: Settings, history: Message[], said: string, send: (v: Message) => void, signal: AbortSignal, phone = false, opening = '') {
+  const began = Date.now();
+  let first = 0;
   const append: Message[] = [];
-  const { data: row, error } = await db.from('terrain_state').select(history.length ? 'user_id' : 'user_id,data').limit(1).maybeSingle<Message>();
-  if (error || !row) return send({ error: 'I could not read Terrain just now.' });
   if (history.length) append.push({ role: 'user', content: said });
   else {
-    append.push({ role: 'user', content: [
-      { type: 'text', text: '<terrain_snapshot>' + snapshot(JSON.parse(row.data), new Date(), set.exclude) + '</terrain_snapshot>' },
-      { type: 'text', text: said },
-    ] });
+    const start = opening || await readTerrain(set);
+    if (!start) return send({ error: 'I could not read Terrain just now.' });
+    append.push({ role: 'user', content: [openingBlock(start), { type: 'text', text: said }] });
   }
+  if (!owner && await readTerrain(set) === null) return send({ error: 'I could not read Terrain just now.' });
 
   const client = new Anthropic();
   for (let step = 0; step < MAX_STEPS; step++) {
     const stream = client.beta.messages.stream({
-      model: 'claude-opus-5-6', max_tokens: 8000, system: system(set.name, phone, set.title), tools: TOOLS as Message,
-      output_config: { effort: 'low' }, cache_control: { type: 'ephemeral' },
-      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-      messages: [...history, ...append],
+      ...request(set, phone), max_tokens: 8000, cache_control: { type: 'ephemeral' }, messages: [...history, ...append],
     }, { signal });
     for await (const e of stream) {
-      if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') send({ text: e.delta.text });
+      if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') {
+        first ||= Date.now() - began;
+        send({ text: e.delta.text });
+      }
     }
     const reply = await stream.finalMessage();
+    console.log('voice timing', JSON.stringify({ step, first, done: Date.now() - began, read: reply.usage.cache_read_input_tokens, wrote: reply.usage.cache_creation_input_tokens, out: reply.usage.output_tokens }));
     if (reply.stop_reason === 'end_turn') {
       append.push({ role: 'assistant', content: reply.content });
       return send({ append });
@@ -76,7 +118,7 @@ async function converse(set: Settings, history: Message[], said: string, send: (
     const results = [];
     for (const b of reply.content) {
       if (b.type !== 'tool_use') continue;
-      const out = await runTool(row.user_id, b.name, b.input, set.exclude);
+      const out = await runTool(owner, b.name, b.input, set.exclude);
       results.push({ type: 'tool_result', tool_use_id: b.id, content: out.error ?? out.ok, is_error: !!out.error });
       if (out.ok) send({ saved: b.name });
     }
@@ -129,9 +171,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (req.method !== 'POST') return say(405, 'POST only');
 
-  const { data: set, error: setError } = await db.rpc('claude_voice_settings');
-  // Without the word to leave out, it could not be left out, so do not start.
-  if (setError || !set?.key_hash || !set.name || !set.exclude) return say(503, 'I am not set up yet.');
+  const set = await getSettings();
+  if (!set) return say(503, 'I am not set up yet.');
   const key = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '');
   const phone = !!key && !!set.phone_key_hash && await sha256(phoneKey(key)) === set.phone_key_hash;
   if (!phone && (!key || await sha256(key) !== set.key_hash)) return say(403, 'I do not recognise this device.');
@@ -139,10 +180,14 @@ Deno.serve(async (req: Request) => {
 
   const raw = await req.text();
   if (raw.length > MAX_CHARS) return say(413, 'This conversation is full. Start a new one.');
-  let body: { messages?: Message[]; said?: string };
+  let body: { messages?: Message[]; said?: string; warm?: boolean; opening?: string };
   try { body = JSON.parse(raw); } catch { return say(400, 'Not a valid request'); }
   const history = body?.messages ?? [], said = typeof body?.said === 'string' ? body.said.trim().slice(0, 4000) : '';
   if (phone) return new Response(await phoneTurn(set, said, req.signal), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  if (body?.warm) {
+    const opening = await warm(set);
+    return opening ? Response.json({ opening }, { headers }) : say(503, 'I could not read Terrain just now.');
+  }
   if (!said || !Array.isArray(history)) return say(400, 'Not a valid request');
   if (history.length > MAX_MESSAGES) return say(413, 'This conversation is full. Start a new one.');
 
@@ -151,7 +196,7 @@ Deno.serve(async (req: Request) => {
     async start(out) {
       const send = (v: unknown) => { if (!stop.signal.aborted) out.enqueue(enc.encode(`data: ${JSON.stringify(v)}\n\n`)); };
       try {
-        await converse(set, history, said, send, stop.signal);
+        await converse(set, history, said, send, stop.signal, false, typeof body.opening === 'string' ? body.opening : '');
       } catch (e) {
         send({ error: explain(e) });
       }

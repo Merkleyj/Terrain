@@ -59,6 +59,8 @@ static class Jarvis
             loop.Start();
 #if SPEECH
             Speech.Use(Path.Combine(Data, "speech"));
+            // Loading the voice takes seconds, so do it before it is needed.
+            ThreadPool.QueueUserWorkItem(delegate { try { Speech.Wav("Ready.", 1f); } catch (Exception) { } });
 #endif
 
             var menu = new ContextMenuStrip();
@@ -138,10 +140,6 @@ static class Jarvis
     static void Press()
     {
         lock (gate) { presses++; pressedAt = DateTime.UtcNow; Monitor.PulseAll(gate); }
-#if SPEECH
-        // Ready the voice while you talk. If it can't load, the page finds out when it asks.
-        ThreadPool.QueueUserWorkItem(delegate { try { Speech.Load(); } catch (Exception) { } });
-#endif
         IntPtr window = FindWindow();
         if (window != IntPtr.Zero) { Native.ShowWindow(window, 9); Native.SetForegroundWindow(window); return; }
         string browser = Browser();
@@ -218,6 +216,17 @@ static class Jarvis
 #endif
         else if (path == "/hide" && c.Request.HttpMethod == "POST") { var w = FindWindow(); if (w != IntPtr.Zero) Native.ShowWindow(w, 6); }
         else if (path == "/presses") Presses(c);
+        else if (path == "/timing" && c.Request.HttpMethod == "POST")
+        {
+            string line;
+            using (var r = new StreamReader(c.Request.InputStream, Encoding.UTF8)) line = r.ReadToEnd();
+            var log = Path.Combine(Data, "timing.log");
+            lock (gate)
+            {
+                if (File.Exists(log) && new FileInfo(log).Length > 200000) File.Delete(log);
+                if (line.Length < 200) File.AppendAllText(log, DateTime.Now.ToString("s") + " " + line + "\r\n");
+            }
+        }
         else c.Response.StatusCode = 404;
     }
 

@@ -83,6 +83,17 @@ test('speaks whole sentences as they arrive', () => {
   assert.deepStrictEqual(Voice.sentences('It is at 3 p.m. today. Go'), { done: ['It is at 3 p.m. today.'], rest: 'Go' });
 });
 
+test('starts on the first few words', () => {
+  assert.deepStrictEqual(Voice.firstWords('Fourteen, Captain, and nine of them'), { say: 'Fourteen, Captain,', rest: 'and nine of them' });
+  assert.deepStrictEqual(Voice.firstWords('You have fourteen open tasks and three are'), { say: 'You have fourteen open tasks', rest: 'and three are' });
+  assert.strictEqual(Voice.firstWords('Yes, it is'), null);
+  assert.strictEqual(Voice.firstWords('Your next run is at 6 a.m. tomorrow'), null);
+});
+
+test('waits longer when a sentence is left hanging', () => {
+  assert.ok(Voice.patience('Add milk and.') > Voice.patience('Add milk'));
+});
+
 test('reads a stream that arrives in pieces', () => {
   const a = Voice.events('data: {"text":"Hi"}\n\ndata: {"te');
   assert.deepStrictEqual(a.done, [{ text: 'Hi' }]);
