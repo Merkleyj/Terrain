@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { createHmac } from 'node:crypto';
-import { askedHabit, blocked, isYes, localTime, photonSigned, messageText, sameSecret, sentId, textRequest, DAILY_LIMIT, MAX_BODY } from '../supabase/functions/texts/core.js';
+import { askedHabit, blocked, isYes, localTime, photonSigned, messageText, photoBytes, photoRequest, photosIn, sameSecret, sentId, textRequest, DAILY_LIMIT, MAX_BODY } from '../supabase/functions/texts/core.js';
 
 test('a missing secret never matches', () => {
   assert.ok(sameSecret('abc', 'abc'));
@@ -67,4 +67,29 @@ test('keeps what you sent and ignores read receipts', () => {
   assert.strictEqual(messageText({ type: 'attachment' }), '[sent attachment, not text]');
   assert.strictEqual(messageText({ type: 'read' }), '');
   assert.strictEqual(messageText(undefined), '');
+});
+
+const photo = (id, mimeType = 'image/heic') => ({ type: 'attachment', id, name: 'x', mimeType });
+test('finds the photos in a message and keeps the words sent with them', () => {
+  const group = { type: 'group', items: [{ id: 'p:0/a', content: photo('a') }, { id: 'p:1/a', content: photo('b', 'image/jpeg') }, { id: 'p:2/a', content: { type: 'text', text: 'Log this' } }] };
+  assert.deepStrictEqual(photosIn(group), [{ id: 'a', type: 'image/heic', ext: 'heic' }, { id: 'b', type: 'image/jpeg', ext: 'jpg' }]);
+  assert.strictEqual(messageText(group), '[photo] [photo] Log this');
+  assert.strictEqual(messageText(photo('a')), '[photo]');
+  assert.deepStrictEqual(photosIn({ type: 'reply', content: photo('a') }).map(p => p.id), ['a']);
+  for (const c of [photo('a', 'video/quicktime'), photo(undefined), { type: 'text', text: 'hi' }, undefined]) assert.deepStrictEqual(photosIn(c), []);
+  assert.strictEqual(messageText(photo('a', 'video/quicktime')), '[sent attachment, not text]');
+});
+
+const varint = n => { const out = []; while (n > 127) { out.push(n & 127 | 128); n >>>= 7; } return [...out, n]; };
+const part = (no, b) => [...varint(no << 3 | 2), ...varint(b.length), ...b];
+const frame = b => { const h = Buffer.alloc(5); h.writeUInt32BE(b.length, 1); return [...h, ...b]; };
+test('puts a downloaded photo back together, and notices a broken one', () => {
+  const a = Array(300).fill(7), b = [1, 2, 3];
+  const header = frame(part(1, part(1, [...part(1, [97]), 48, ...varint(303), 56, 0])));
+  const whole = [...header, ...frame(part(2, a)), ...frame(part(2, b)), ...frame(part(3, [9, 9]))];
+  assert.deepStrictEqual([...photoBytes(Uint8Array.from(whole))], [...a, ...b]);
+  assert.throws(() => photoBytes(Uint8Array.from(whole.slice(0, header.length + 50))), /cut off/);
+  assert.throws(() => photoBytes(Uint8Array.from([...header, ...frame(part(2, a))])), /300 of 303/);
+  assert.throws(() => photoBytes(new Uint8Array()), /cut off/);
+  assert.strictEqual(Buffer.from(photoRequest('abc')).toString('hex'), '00000000050a03616263');
 });

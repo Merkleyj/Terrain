@@ -9,10 +9,11 @@
    and the owner's number live in the database's Vault, never here. Only the
    owner is answered or stored; until one is set, a first message is kept so it
    can be confirmed. ROUTINE_URL and ROUTINE_TOKEN are optional and wake Claude
-   to read a reply. */
+   to read a reply. Photos you text go into the private "texted-photos" bucket. */
 import { createClient } from '@supabase/supabase-js';
-import { askedHabit, blocked, isYes, localTime, messageText, photonSigned, sameSecret, sentId, textRequest } from './core.js';
+import { askedHabit, blocked, isYes, localTime, messageText, PHOTO_LIMIT, photoBytes, photoRequest, photonSigned, photosIn, sameSecret, sentId, textRequest } from './core.js';
 
+declare const EdgeRuntime: { waitUntil(work: Promise<unknown>): void };
 const env = (k: string) => Deno.env.get(k) ?? '';
 const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
 const say = (status: number, text: string) => new Response(text, { status });
@@ -28,23 +29,62 @@ async function photon(path: string, body?: unknown) {
   return out.data;
 }
 
-/* Photon's own library cannot connect from this runtime, so this makes its one
-   call directly. A refusal arrives in the headers; a sent message always has a
-   body, so an empty one counts as a failure too. */
-async function deliver(phone: string, text: string, id: string) {
+/* Photon's own library cannot connect from this runtime, so this makes its calls
+   directly. A refusal arrives in the headers; a real answer always has a body, so
+   an empty one counts as a failure too. */
+async function imessage(method: string, body: Uint8Array<ArrayBuffer>, wait: number) {
   const auth = await photon('/imessage/tokens');
   if (auth.type !== 'shared') throw new Error('Expected a shared line');
-  const res = await fetch('https://imessage.spectrum.photon.codes/photon.imessage.v1.MessageService/SendTextMessage', {
+  const res = await fetch('https://imessage.spectrum.photon.codes/photon.imessage.v1.' + method, {
     method: 'POST',
     headers: { 'Content-Type': 'application/grpc', TE: 'trailers', Authorization: 'Bearer ' + auth.token },
-    body: textRequest(`any;-;${phone}`, text, id),
-    signal: AbortSignal.timeout(15000),
+    body,
+    signal: AbortSignal.timeout(wait),
   });
-  const out = new Uint8Array(await res.arrayBuffer());
   const code = res.headers.get('grpc-status') ?? '0';
   if (!res.ok || code !== '0') throw new Error(`Photon ${res.status}/${code}: ${decodeURIComponent(res.headers.get('grpc-message') ?? '')}`);
-  if (out.length <= 5) throw new Error('Photon did not confirm it');
-  return sentId(out) || id;
+  // Read piece by piece, so an oversized file is dropped before it fills memory.
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  for await (const piece of res.body ?? []) {
+    size += piece.length;
+    if (size > PHOTO_LIMIT) throw new Error('Too large');
+    pieces.push(piece);
+  }
+  if (size <= 5) throw new Error('Photon did not confirm it');
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const piece of pieces) { out.set(piece, at); at += piece.length; }
+  return out;
+}
+
+async function deliver(phone: string, text: string, id: string) {
+  return sentId(await imessage('MessageService/SendTextMessage', textRequest(`any;-;${phone}`, text, id), 15000)) || id;
+}
+
+/* Copies texted photos into private storage and notes on the text where they are.
+   Each link opens one photo for a week. One bad photo does not lose the rest. */
+async function savePhotos(row: string, photos: { id: string; type: string; ext: string }[]) {
+  const saved = [];
+  for (const [i, p] of photos.entries()) {
+    try {
+      const get = () => imessage('AttachmentService/DownloadAttachment', photoRequest(p.id), 30000).then(photoBytes);
+      // A photo can still be on its way to Photon when its message arrives.
+      const file = await get().catch(async () => { await new Promise(r => setTimeout(r, 4000)); return await get(); });
+      const path = `${row}/${i + 1}.${p.ext}`, bucket = db.storage.from('texted-photos');
+      const up = await bucket.upload(path, file, { contentType: p.type, upsert: true });
+      if (up.error) throw up.error;
+      const link = await bucket.createSignedUrl(path, 7 * 24 * 3600);
+      if (link.error) throw link.error;
+      // Terrain's own address reaches the same storage, from more networks.
+      const url = new URL(link.data.signedUrl);
+      saved.push({ state: 'saved', type: p.type, path, url: 'https://api.terrain-life.com' + url.pathname + url.search });
+    } catch (e) {
+      saved.push({ state: 'failed', type: p.type, why: String((e as Error)?.message ?? e).slice(0, 200) });
+    }
+  }
+  const { error } = await db.from('claude_texts').update({ photos: saved }).eq('id', row);
+  if (error) throw error;
 }
 
 async function settings() {
@@ -119,7 +159,7 @@ async function inbound(event: any, owner: string) {
   const m = event.message;
   if (event.event !== 'messages' || m?.direction !== 'inbound' || event.space?.type !== 'dm') return say(200, 'Ignored');
   const from = String(m.sender?.id ?? '');
-  const text = messageText(m.content);
+  const text = messageText(m.content), photos = photosIn(m.content);
   if (!text) return say(200, 'Ignored');
   if (owner && from !== owner) return say(200, 'Ignored'); // strangers are never answered
 
@@ -128,18 +168,23 @@ async function inbound(event: any, owner: string) {
   if (lastError) throw lastError;
   // Photon retries, so the same message is only ever stored once.
   const { data, error } = await db.from('claude_texts')
-    .upsert({ direction: 'in', kind: 'reply', body: text.slice(0, 1600), status: 'received', message_ref: 'in:' + m.id, note: owner ? null : from },
+    .upsert({ direction: 'in', kind: 'reply', body: text.slice(0, 1600), status: 'received', message_ref: 'in:' + m.id, note: owner ? null : from,
+      photos: owner && photos.length ? photos.map((p: { type: string }) => ({ state: 'loading', type: p.type })) : null },
       { onConflict: 'message_ref', ignoreDuplicates: true }).select('id');
   if (error) throw error;
   if (!data.length || !owner) return say(200, 'OK');
 
-  // If the shortcut fails, the reply is still stored and Claude reads it.
-  if (await quickYes(text, last, owner).catch(() => false)) {
-    await db.from('claude_texts').update({ status: 'handled' }).eq('id', data[0].id);
-  } else if (env('ROUTINE_URL') && env('ROUTINE_TOKEN')) {
-    const woken = await wake('New reply waiting in claude_texts.');
-    if (!woken.ok) await db.from('claude_texts').update({ note: `Claude was not woken: ${woken.said}`.slice(0, 200) }).eq('id', data[0].id);
-  }
+  // Photon gets its answer now; fetching photos can take longer than it waits.
+  EdgeRuntime.waitUntil((async () => {
+    if (photos.length) await savePhotos(data[0].id, photos).catch(() => {});
+    // If the shortcut fails, the reply is still stored and Claude reads it.
+    if (!photos.length && await quickYes(text, last, owner).catch(() => false)) {
+      await db.from('claude_texts').update({ status: 'handled' }).eq('id', data[0].id);
+    } else if (env('ROUTINE_URL') && env('ROUTINE_TOKEN')) {
+      const woken = await wake('New reply waiting in claude_texts.');
+      if (!woken.ok) await db.from('claude_texts').update({ note: `Claude was not woken: ${woken.said}`.slice(0, 200) }).eq('id', data[0].id);
+    }
+  })());
   return say(200, 'OK');
 }
 
