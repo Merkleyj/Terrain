@@ -111,6 +111,27 @@ test('Big 3: fills empty places, keeps yours, skips repeats, never overfills',()
   assert.strictEqual(JSON.stringify(s.big3),before,'a refusal leaves no empty day behind');
 });
 
+test('checks off or deletes only the to-do or step that was named',()=>{
+  const s={todos:[{id:'t1',text:'Buy milk',done:false},{id:'t2',text:'Old one',done:true}],
+    projects:[{id:'p1',tasks:[{id:'k1',text:'Sand it',status:'doing'},{id:'k2',text:'Paint it',status:'todo'}]}],
+    goals:[{id:'g1',steps:[{id:'s1',text:'Book flights',done:false},{id:'s2',text:'Pack',done:false}]}]};
+  const complete=t=>{t.done=true;};
+  const run=(...ops)=>apply(s,ops,DAY,{complete});
+  let before=JSON.stringify([s.todos,s.projects,s.goals]);
+  let r=run(op('a','todo.done',{todoId:'t1',text:'Buy eggs'}),op('b','todo.remove',{todoId:'t1'}),op('c','todo.done',{todoId:'t2',text:'Old one'}),
+    op('d','todo.remove',{todoId:'gone',text:'x'}),op('e','goal.step.remove',{goalId:'g1',stepId:'s1',text:'Pack'}),op('f','goal.step.remove',{goalId:'g1',text:'Pack'}));
+  assert.strictEqual(r.rejected.length,6);
+  assert.strictEqual(JSON.stringify([s.todos,s.projects,s.goals]),before);
+  assert.strictEqual(apply(s,[op('x','todo.done',{todoId:'t1',text:'Buy milk'})],DAY).rejected.length,1,'never half done without the app');
+  r=run(op('g','todo.done',{todoId:'t1',text:'buy milk '}),op('h','todo.done',{todoId:'k1',text:'Sand it'}),
+    op('i','todo.remove',{todoId:'t2',text:'Old one'}),op('j','todo.remove',{todoId:'k2',text:'Paint it'}),op('k','goal.step.remove',{goalId:'g1',stepId:'s1',text:'Book flights'}));
+  assert.deepStrictEqual(r.rejected,[]);
+  assert.deepStrictEqual(s.todos,[{id:'t1',text:'Buy milk',done:true}]);
+  assert.deepStrictEqual(s.projects[0].tasks,[{id:'k1',text:'Sand it',status:'done',completedAt:DAY}]);
+  assert.deepStrictEqual(s.goals[0].steps.map(x=>x.id),['s2']);
+  assert.deepStrictEqual(s.claudeRemoved.map(x=>[x.from,x.item.text]),[['','Old one'],['p1','Paint it'],['g1','Book flights']]);
+});
+
 test('Big 3: takes out or swaps only the item named, today or later',()=>{
   const s=base(),day=()=>s.big3[DAY];
   s.big3={[DAY]:{items:[{id:'x',text:'Run',done:true},{id:'y',text:'Call bank',done:false},{id:'z',text:'Read',done:false}],next:'Start here'},

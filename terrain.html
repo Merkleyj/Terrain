@@ -4668,7 +4668,7 @@ const Sync={
     if(remote.rev!==await core.getBase())await core.onRemote(remote);
     if(!(await ready())||remote.rev!==await core.getBase())return false;
     if(uid!==this.uid||!this.claudeQuiet())return true;
-    const out=ClaudeInbox.apply(Store.state,r.data,todayStr());
+    const out=ClaudeInbox.apply(Store.state,r.data,todayStr(),{complete:completeTodo});
     if(out.applied.length){
       out.applied.forEach(id=>this._unreported.add(id));
       commit();
