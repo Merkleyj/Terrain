@@ -12,8 +12,8 @@
    Its conversation is kept in claude_voice_chat, because a Shortcut can't.
 
    ANTHROPIC_API_KEY is a function secret, and nothing happens until it is set.
-   The Vault holds hashes of both keys, the owner's name and the word to
-   leave out. See supabase/claude_voice.sql. */
+   The Vault holds hashes of both keys, the owner's name, the title Jarvis calls
+   them by, and the word to leave out. See supabase/claude_voice.sql. */
 import { createClient } from '@supabase/supabase-js';
 import Anthropic from '@anthropic-ai/sdk';
 import { MAX_CHARS, MAX_MESSAGES, isGoodbye, phoneKey, sha256, snapshot, system, TOOLS, toOp } from './core.js';
@@ -29,7 +29,7 @@ const headers = {
 
 // deno-lint-ignore no-explicit-any
 type Message = any;
-type Settings = { key_hash: string; phone_key_hash?: string; name: string; exclude: string };
+type Settings = { key_hash: string; phone_key_hash?: string; name: string; title?: string; exclude: string };
 
 async function runTool(userId: string, name: string, input: unknown, exclude: string) {
   const r = toOp(name, input, exclude);
@@ -57,7 +57,7 @@ async function converse(set: Settings, history: Message[], said: string, send: (
   const client = new Anthropic();
   for (let step = 0; step < MAX_STEPS; step++) {
     const stream = client.beta.messages.stream({
-      model: 'claude-opus-5-6', max_tokens: 8000, system: system(set.name, phone), tools: TOOLS as Message,
+      model: 'claude-opus-5-6', max_tokens: 8000, system: system(set.name, phone, set.title), tools: TOOLS as Message,
       output_config: { effort: 'low' }, cache_control: { type: 'ephemeral' },
       betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
       messages: [...history, ...append],

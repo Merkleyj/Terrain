@@ -67,6 +67,7 @@ test('a handoff is checked like everything else', () => {
 test('the phone key survives being typed by hand', () => {
   assert.strictEqual(phoneKey('K7mq-2hxp 9abc\n'), 'k7mq2hxp9abc');
   assert.ok(system('Sam', true).includes('iPhone') && !system('Sam').includes('iPhone'));
+  assert.ok(system('Sam', false, 'Captain').includes('say "Captain"') && system('Sam').includes('never by a title'));
 });
 
 test('knows a goodbye from a request', () => {
