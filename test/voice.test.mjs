@@ -51,7 +51,7 @@ test('Terrain accepts every kind of request Jarvis can make', () => {
   const edits = [['done_todo', { todoId: 't1', text: 'Later' }], ['remove_todo', { todoId: 'k1', text: 'Paint' }], ['remove_goal_step', { goalId: 'g1', stepId: 's3', text: 'Sign up' }],
     ['remove_big3', { date: TODAY, text: 'Ship it', with: 'Rest' }]];
   const more = edits.map(([n, v], i) => { const r = toOp(n, v); assert.ok(!r.error, n + ': ' + r.error); return { id: n, seq: 200 + i, op: r.op, payload: r.payload }; });
-  const got = Inbox.apply(s, more, TODAY);
+  const got = Inbox.apply(s, more, TODAY, { complete: t => { t.done = true; } });
   assert.deepStrictEqual([got.applied, got.rejected], [edits.map(e => e[0]), []]);
   assert.deepStrictEqual(TOOLS.map(t => t.name).sort(), [...ids, ...edits.map(e => e[0]), 'done_big3', 'hand_off'].sort());
 });
