@@ -62,27 +62,37 @@ async function deliver(phone: string, text: string, id: string) {
   return sentId(await imessage('MessageService/SendTextMessage', textRequest(`any;-;${phone}`, text, id), 15000)) || id;
 }
 
+/* A photo can still be on its way to Photon when its message arrives, so a refusal
+   is tried again for about 20 seconds. */
+async function fetchPhoto(id: string) {
+  for (let wait = 3; ; wait *= 2) {
+    try {
+      return photoBytes(await imessage('AttachmentService/DownloadAttachment', photoRequest(id), 30000));
+    } catch (e) {
+      if (wait > 12) throw e;
+      await new Promise(r => setTimeout(r, wait * 1000));
+    }
+  }
+}
+
 /* Copies texted photos into private storage and notes on the text where they are.
    Each link opens one photo for a week. One bad photo does not lose the rest. */
 async function savePhotos(row: string, photos: { id: string; type: string; ext: string }[]) {
-  const saved = [];
-  for (const [i, p] of photos.entries()) {
+  const bucket = db.storage.from('texted-photos');
+  const saved = await Promise.all(photos.map(async ({ id, type, ext }, i) => {
     try {
-      const get = () => imessage('AttachmentService/DownloadAttachment', photoRequest(p.id), 30000).then(photoBytes);
-      // A photo can still be on its way to Photon when its message arrives.
-      const file = await get().catch(async () => { await new Promise(r => setTimeout(r, 4000)); return await get(); });
-      const path = `${row}/${i + 1}.${p.ext}`, bucket = db.storage.from('texted-photos');
-      const up = await bucket.upload(path, file, { contentType: p.type, upsert: true });
+      const path = `${row}/${i + 1}.${ext}`;
+      const up = await bucket.upload(path, await fetchPhoto(id), { contentType: type, upsert: true });
       if (up.error) throw up.error;
       const link = await bucket.createSignedUrl(path, 7 * 24 * 3600);
       if (link.error) throw link.error;
       // Terrain's own address reaches the same storage, from more networks.
       const url = new URL(link.data.signedUrl);
-      saved.push({ state: 'saved', type: p.type, path, url: 'https://api.terrain-life.com' + url.pathname + url.search });
+      return { state: 'saved', type, path, url: 'https://api.terrain-life.com' + url.pathname + url.search };
     } catch (e) {
-      saved.push({ state: 'failed', type: p.type, why: String((e as Error)?.message ?? e).slice(0, 200) });
+      return { state: 'failed', type, why: String((e as Error)?.message ?? e).slice(0, 200) };
     }
-  }
+  }));
   const { error } = await db.from('claude_texts').update({ photos: saved }).eq('id', row);
   if (error) throw error;
 }

@@ -75,6 +75,7 @@ test('finds the photos in a message and keeps the words sent with them', () => {
   assert.deepStrictEqual(photosIn(group), [{ id: 'a', type: 'image/heic', ext: 'heic' }, { id: 'b', type: 'image/jpeg', ext: 'jpg' }]);
   assert.strictEqual(messageText(group), '[photo] [photo] Log this');
   assert.strictEqual(messageText(photo('a')), '[photo]');
+  assert.strictEqual(photosIn({ ...photo('a', 'application/octet-stream'), name: 'IMG_1.JPEG' })[0].type, 'image/jpeg');
   assert.deepStrictEqual(photosIn({ type: 'reply', content: photo('a') }).map(p => p.id), ['a']);
   for (const c of [photo('a', 'video/quicktime'), photo(undefined), { type: 'text', text: 'hi' }, undefined]) assert.deepStrictEqual(photosIn(c), []);
   assert.strictEqual(messageText(photo('a', 'video/quicktime')), '[sent attachment, not text]');

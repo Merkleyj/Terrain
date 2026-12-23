@@ -38,7 +38,14 @@ export function isYes(text) {
 
 export const PHOTO_LIMIT = 20 * 1024 * 1024;
 const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp', 'image/gif': 'gif' };
-const isPhoto = c => c?.type === 'attachment' && !!c.id && Object.hasOwn(PHOTO_TYPES, c.mimeType);
+/* A photo's type, or undefined if it isn't one. The file name decides when the
+   type sent along says nothing useful. */
+const photoType = c => {
+  if (c?.type !== 'attachment' || !c.id) return undefined;
+  if (Object.hasOwn(PHOTO_TYPES, c.mimeType)) return c.mimeType;
+  const ext = String(c.name ?? '').toLowerCase().split('.').pop().replace('jpeg', 'jpg');
+  return Object.keys(PHOTO_TYPES).find(t => PHOTO_TYPES[t] === ext);
+};
 /* A group (several photos, or a photo with words) wraps whole messages. */
 const parts = c => (Array.isArray(c?.items) ? c.items : []).map(i => i?.content ?? i);
 
@@ -46,7 +53,8 @@ const parts = c => (Array.isArray(c?.items) ? c.items : []).map(i => i?.content 
 export function photosIn(content) {
   if (content?.type === 'group') return parts(content).flatMap(photosIn).slice(0, 10);
   if (content?.type === 'reply') return photosIn(content.content);
-  return isPhoto(content) ? [{ id: String(content.id), type: content.mimeType, ext: PHOTO_TYPES[content.mimeType] }] : [];
+  const type = photoType(content);
+  return type ? [{ id: String(content.id), type, ext: PHOTO_TYPES[type] }] : [];
 }
 
 /* What you sent, in words, or '' for things you did not send yourself, such as a
@@ -56,7 +64,7 @@ export function messageText(content) {
     case 'text': return String(content.text ?? '');
     case 'richlink': return String(content.url ?? '');
     case 'reaction': return `[reacted ${content.emoji}]`;
-    case 'attachment': return isPhoto(content) ? '[photo]' : '[sent attachment, not text]';
+    case 'attachment': return photoType(content) ? '[photo]' : '[sent attachment, not text]';
     case 'group': return parts(content).map(messageText).filter(Boolean).join(' ') || '[sent group, not text]';
     case 'reply': return messageText(content.content);
     case 'contact': return '[sent contact, not text]';
