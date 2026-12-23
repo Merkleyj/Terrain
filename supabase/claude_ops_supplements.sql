@@ -1,6 +1,6 @@
 -- Lets the queue add, change and log supplements, and gives Claude one read-only
--- view of the Supplements tab. To be applied to the live project as migration
--- "claude_ops_supplements" when this ships.
+-- view of the Supplements tab. Applied to the live project as migration
+-- "claude_ops_supplements"; kept here as the record.
 alter table public.claude_ops drop constraint claude_ops_op_check;
 alter table public.claude_ops add constraint claude_ops_op_check check (op in (
   'todo.add','todo.update','todo.result','todo.done','todo.remove',
