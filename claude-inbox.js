@@ -26,8 +26,13 @@
    change a goal or reword a step, and todo.remove, goal.step.remove,
    goal.remove and big3.remove take one out. Each must repeat the item's own
    words, so a wrong id cannot hit the wrong item. The last deleted to-dos,
-   steps and goals are kept in state.claudeRemoved. Only a goal step can be
-   unticked, and nothing else can be deleted.
+   steps and goals are kept in state.claudeRemoved.
+   The item requests cover everything else you can edit on a page: item.add,
+   item.edit, item.remove, item.move, item.clear and item.restore work on the
+   lists in LISTS, setting.set on targets and display choices, review.set on a
+   weekly answer, and run.program builds a race plan. They too are only for what
+   you asked for, and must repeat what the item says now. Signing in and out and
+   restoring backups stay with you.
 */
 (function(root,factory){
   if(typeof module==='object'&&module.exports)module.exports=factory();
@@ -46,6 +51,7 @@ var REVIEW=['worked','didnt','progress','wasted','stop','attention','remove','ou
 function str(v,max){ return typeof v==='string'?v.trim().slice(0,max):''; }
 function pick(v,list){ return list.indexOf(v)>=0?v:''; }
 function byId(list,id){ return id?(list||[]).find(function(x){return x.id===id;})||null:null; }
+function runLabel(t,mi){ return t.replace(/( · [\d.]+ mi)+$/,'')+(mi?' · '+Math.round(mi*10)/10+' mi':''); }
 function has(o,k){ return Object.prototype.hasOwnProperty.call(o,k); }
 function Reject(msg){ this.msg=msg; }
 function reject(msg){ throw new Reject(msg); }
@@ -324,7 +330,8 @@ var OPS={
     var day=needDate(p.date);
     if(day>today)reject('That day has not come yet');
     if(!s.habitLog)s.habitLog={};
-    (s.habitLog[day]=s.habitLog[day]||{})[h.id]=true;
+    var log=s.habitLog[day]=s.habitLog[day]||{};
+    if(p.undo===true)delete log[h.id];else log[h.id]=true;
   },
   /* Something you said you ate. The numbers may be Claude's estimate, and est
      keeps a record of that. The calories are required: a meal with none would
@@ -382,7 +389,7 @@ var OPS={
   },
   'run.plan':function(s,p,id,today){
     var day=planDay(p.date,today),mi=Math.round(within(p.mi||0,150)*10)/10;
-    var label=(str(p.label,80)||'Run')+(mi?' · '+mi+' mi':'');
+    var label=runLabel(str(p.label,80)||'Run',mi);
     var list=s.runPlan=s.runPlan||[];
     if(list.some(function(x){return x.date===day&&same(x.label,label);}))reject('That is already on the calendar');
     list.push({id:id,date:day,label:label,miles:mi,kind:'easy'});
@@ -457,13 +464,361 @@ var OPS={
   }
 };
 
+/* ---------- Every list you can edit ----------
+   One entry per list on the page. at finds the list, name is what an item is
+   called there (a request repeats it, so a wrong id cannot hit the wrong
+   item), and f holds the parts that can be changed, each with its check. Lists
+   without make are added to by their own requests above. */
+function esc(t){ return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/\n/g,'<br>'); }
+function must(max){ return function(v){ return str(v,max)||reject('That cannot be empty'); }; }
+function may(max){ return function(v){ return str(v,max); }; }
+function one(list){ return function(v){ return list.indexOf(v)>=0?v:reject('Pick one of: '+list.filter(String).join(', ')); }; }
+function upTo(max){ return function(v){ return within(v,max); }; }
+function whole(min,max){ return function(v){ var n=within(v,max); return n>=min&&n===Math.round(n)?n:reject('That goes from '+min+' to '+max+', in whole numbers'); }; }
+function some(v){ return within(v,1e9)||reject('That cannot be zero'); }
+function yes(v){ return typeof v==='boolean'?v:reject('That is either true or false'); }
+function noDate(v){ return date(v)||''; }
+function clock(v){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(v)?v:reject('Not a valid time, like 07:30'); }
+function noClock(v){ return v==null||v===''?'':clock(v); }
+function web(v){
+  var u=str(v,500);
+  if(u&&!/^https?:\/\//i.test(u))u='https://'+u;
+  if(u&&!/^https?:\/\/[^\s"'<>]+$/i.test(u))reject('Not a valid link');
+  return u;
+}
+function ref(key,what){ return function(v,s){ return linked(s[key],v,what)?v:''; }; }
+var LIFE=ref('areas','life area'), GOAL=ref('goals','goal'), CASH=upTo(1e9), DAYS=[0,1,2,3,4,5,6];
+var MOODS=['\ud83d\ude41','\ud83d\ude10','\ud83d\ude42','\ud83d\ude0a','\ud83d\ude04'];
+function mood(v){ return v===''||v==null?'':MOODS[v-1]||(MOODS.indexOf(v)>=0?v:reject('Mood goes from 1 to 5')); }
+function repeats(v){
+  if(v==null)return null;
+  var r={f:one(['daily','weekdays','weekly','days','monthly','yearly','int','after'])(v.f),n:Math.max(1,Math.round(within(v.n||1,1000))),
+    days:DAYS.filter(function(d){return (v.days||[]).indexOf(d)>=0;}),end:pick(v.end,['date','count'])||'never',
+    endDate:noDate(v.endDate),endN:Math.round(within(v.endN||0,1000)),count:0};
+  if(r.f==='days'&&!r.days.length)reject('No days given');
+  if(r.end==='date'&&!r.endDate||r.end==='count'&&!r.endN)reject('No end given');
+  return r;
+}
+function parts(v,f,s){
+  var to={};
+  Object.keys(v||{}).forEach(function(k){ to[k]=(has(f,k)?f[k]:reject('Cannot change that: '+k.slice(0,40)))(v[k],s); });
+  return to;
+}
+var FOOD={name:must(120),cal:upTo(5000),p:upTo(500),c:upTo(1000),f:upTo(500)};
+function meal(v){
+  if(!Array.isArray(v)||!v.length)reject('No foods in that meal');
+  return v.slice(0,MAX_ROWS).map(function(x){ return Object.assign({name:must(120)(x&&x.name),cal:0,p:0,c:0,f:0},parts(x,FOOD)); });
+}
+function rawSets(v){ return Array.isArray(v)?v.slice(0,200):reject('Not a list of sets'); }
+/* Sets name an exercise in the workout, one of its swaps or a superset. A name
+   already logged that day still works after the workout itself has changed. */
+function sets(v,x,s){
+  var w=byId(s.workouts,x.workoutId),known=[];
+  ((w&&w.exercises)||[]).forEach(function(e){ known=known.concat(e,e.alts||[],e.supers||[]); });
+  (x.sets||[]).forEach(function(y){ known.push({id:y.exId,name:y.exName}); });
+  return v.map(function(y){
+    var e=known.find(function(k){return same(k.name,(y&&y.exercise)||'');})||reject('That exercise is not in the workout');
+    var r=Math.round(within(y.r,1000));
+    return {exId:e.id,exName:e.name,w:within(y.w||0,5000),r:r||reject('A set needs reps')};
+  });
+}
+function prose(x,to){
+  if(has(to,'text'))x.html=esc(to.text);
+  if(has(to,'more'))x.html=(x.html!=null?x.html:esc(x.text||''))+'<br><br>'+esc(to.more);
+}
+function inside(what,find,key){
+  return function(s,p){
+    var o=find(s,[].concat(p.in||[]))||reject('That '+what+' no longer exists');
+    return o[key]=o[key]||[];
+  };
+}
+function top(key){ return function(s){ return s[key]=s[key]||[]; }; }
+function in1(key){ return function(s,ids){ return byId(s[key],ids[0]); }; }
+function exercise(s,ids){ var w=byId(s.workouts,ids[0]); return w&&byId(w.exercises,ids[1]); }
+function aTodo(s,ids){ return anyTodo(s,ids[0]); }
+function block(s,ids){ return byId(s.vision&&s.vision.blocks,ids[0]); }
+function by(k){ return function(x){ return x[k]; }; }
+var WORDS={text:must(MAX_TEXT)}, CALLED={name:must(120)};
+
+var LISTS={
+  'todo':{at:top('todos'),name:by('text'),order:true,
+    f:{text:must(MAX_TEXT),done:yes,priority:one(PRIORITY),due:date,area:LIFE,goalId:GOAL,projectId:ref('projects','project'),
+      kind:one(['progress','maintenance']),est:one([''].concat(EST)),recur:repeats,why:may(MAX_NOTE),dod:may(MAX_NOTE),focusNotes:may(MAX_NOTE)},
+    set:function(x,to,c){
+      // Picking a project fills in its goal and life area, and a goal its area, as the form does.
+      var pr=to.projectId&&byId(c.s.projects,to.projectId);
+      if(pr&&!has(to,'goalId')&&pr.goalId)to.goalId=pr.goalId;
+      var g=to.goalId&&byId(c.s.goals,to.goalId),a=(pr&&pr.area)||(g&&g.area);
+      if(a&&!has(to,'area'))to.area=a;
+      if(to.due&&x.due&&to.due>x.due)x.postpones=(x.postpones||0)+1;
+      if(to.recur){ to.recur.count=(x.recur&&x.recur.count)||0; if(!to.due&&!x.due)to.due=c.today; }
+      var flip=has(to,'done')&&to.done!==!!x.done;
+      if(flip&&!c.app.complete)reject('Terrain cannot check that off here');
+      delete to.done;Object.assign(x,to);
+      if(flip)c.app.complete(x);
+    }},
+  'project':{at:top('projects'),name:by('name'),order:true,need:['name'],
+    f:{name:must(120),color:one(['sage','clay','wheat','plum','stone']),goalId:GOAL,area:LIFE,nextAction:may(MAX_TEXT)},
+    make:function(c){ return {color:'sage',tasks:[],goalId:'',area:'',created:c.today}; },
+    set:function(x,to){ Object.assign(x,to);x.tasks.forEach(function(t){t.goalId=x.goalId||'';t.area=x.area||'';}); }},
+  'task':{at:inside('project',in1('projects'),'tasks'),name:by('text'),order:true,need:['text'],
+    f:{text:must(MAX_TEXT),due:date,est:one([''].concat(EST)),status:one(['todo','progress','review','done']),why:may(MAX_NOTE),dod:may(MAX_NOTE),focusNotes:may(MAX_NOTE)},
+    make:function(c){ var pr=byId(c.s.projects,[].concat(c.p.in)[0]); return {status:'todo',due:null,goalId:pr.goalId||'',area:pr.area||''}; },
+    set:function(x,to,c){
+      if(to.status==='done'&&x.status!=='done')x.completedAt=c.today;
+      if(to.status&&to.status!=='done')delete x.completedAt;
+      Object.assign(x,to);
+    }},
+  'subtask':{at:inside('to-do',aTodo,'subs'),name:by('text'),need:['text'],f:{text:must(MAX_TEXT),done:yes},make:function(){return {done:false};}},
+  'time':{at:inside('to-do',aTodo,'focusLog'),name:by('date'),need:['min'],f:{min:whole(1,1440),date:needDate},make:function(c){return {date:c.today};},
+    after:function(c){ var t=aTodo(c.s,[].concat(c.p.in)); t.focusMin=total(t.focusLog,'min'); }},
+  'goal':{at:top('goals'),name:by('title'),order:true,f:{title:must(MAX_TEXT),target:date,why:may(MAX_NOTE),area:LIFE}},
+  'step':{at:inside('goal',in1('goals'),'steps'),name:by('text'),order:true,f:{text:must(MAX_TEXT),due:date,done:yes},
+    set:function(x,to,c){ if(to.done===true&&!x.done)x.completedAt=c.today; if(to.done===false)delete x.completedAt; Object.assign(x,to); }},
+  'big3':{at:function(s,p){ var b=s.big3&&s.big3[needDate(p.in)]; return (b&&b.items)||reject('Nothing in the Big 3 that day'); },
+    name:by('text'),f:{text:must(MAX_TEXT),done:yes}},
+  'habit':{at:top('habits'),name:by('name'),need:['name'],f:{name:must(120),area:LIFE,kind:one(['maintenance','progress'])},make:function(){return {kind:'maintenance'};}},
+  'supplement':{at:top('supps'),name:by('name'),f:{name:must(80)}},
+  'inbox':{at:top('inbox'),name:by('text'),need:['text'],f:{text:must(MAX_NOTE)},make:function(c){return {created:c.today};}},
+  'win':{at:top('wins'),name:by('text'),need:['text'],f:{text:must(MAX_TEXT),date:needDate},make:function(c){return {date:c.today};}},
+  'bucket':{at:top('bucket'),name:by('text'),need:['text'],f:{text:must(MAX_TEXT),cat:must(40),done:yes},make:function(){return {cat:'Other',done:false};}},
+  /* meetings holds events, appointments, meetings and PTO. */
+  'calendar':{at:top('meetings'),name:by('title'),need:['title','date'],
+    f:{kind:one(['event','appointment','meeting','pto']),title:must(MAX_TEXT),date:needDate,time:noClock,end:noClock,endDate:noDate,loc:may(200),link:web},
+    make:function(){return {kind:'event',time:'',end:'',endDate:'',loc:'',link:''};},
+    set:function(x,to){
+      var y=Object.assign({},x,to),span=y.kind==='event'||y.kind==='pto',appt=y.kind==='appointment';
+      if(to.endDate&&(!span||y.endDate<y.date))reject('That end date does not fit');
+      if(!span||y.endDate<=y.date)y.endDate='';
+      if(!appt)y.end=y.loc='';
+      if(span||appt)y.link='';
+      if(y.kind==='pto')y.time='';
+      Object.assign(x,y);
+    }},
+  'workout':{at:top('workouts'),name:by('name'),need:['name'],f:CALLED,make:function(){return {exercises:[]};},
+    drop:function(s,w){ // planned days of a deleted workout go with it, as on the page
+      var gone=(s.workoutSched||[]).filter(function(x){return x.workoutId===w.id;});
+      s.workoutSched=(s.workoutSched||[]).filter(function(x){return x.workoutId!==w.id;});
+      return {workoutSched:gone};
+    }},
+  'exercise':{at:inside('workout',in1('workouts'),'exercises'),name:by('name'),order:true,need:['name'],f:CALLED,make:function(){return {};}},
+  'alternative':{at:inside('exercise',exercise,'alts'),name:by('name'),need:['name'],f:CALLED,make:function(){return {};}},
+  'superset':{at:inside('exercise',exercise,'supers'),name:by('name'),need:['name'],f:CALLED,make:function(){return {};}},
+  'session':{at:top('workoutLog'),name:by('workoutName'),need:['workoutId','date'],keep:true,
+    f:{date:needDate,workoutId:function(v,s){ return linked(s.workouts,v,'workout')?v:reject('No workout given'); },sets:rawSets,addSets:rawSets},
+    make:function(){return {sets:[]};},
+    set:function(x,to,c){
+      if(to.date>c.today)reject('That day has not come yet');
+      if(x.workoutId&&to.workoutId&&to.workoutId!==x.workoutId)reject('A logged session keeps its workout');
+      if(to.workoutId&&!x.workoutId){
+        if(c.s.workoutLog.some(function(l){return l.date===to.date&&l.workoutId===to.workoutId;}))reject('That is already logged');
+        x.workoutId=to.workoutId;x.workoutName=byId(c.s.workouts,to.workoutId).name;
+      }
+      if(to.sets)x.sets=sets(to.sets,x,c.s);
+      if(to.addSets)x.sets=(x.sets||[]).concat(sets(to.addSets,x,c.s));
+      if(to.date)x.date=to.date;
+    }},
+  'planned workout':{at:top('workoutSched'),name:by('date'),f:{date:needDate}},
+  'planned run':{at:top('runPlan'),name:by('date'),f:{date:needDate,label:must(80),miles:upTo(150)},
+    set:function(x,to){ Object.assign(x,to);x.label=runLabel(x.label,x.miles); }},
+  'run':{at:top('runs'),name:by('date'),f:{date:needDate,mi:upTo(150),sec:upTo(172800)},
+    set:function(x,to,c){ if(to.date>c.today)reject('That day has not come yet'); if(to.mi===0||to.sec===0)reject('A run needs miles and a time'); Object.assign(x,to); }},
+  'food':{at:function(s,p){ var day=needDate(p.in); return (s.macroLog&&s.macroLog[day])||reject('Nothing logged that day'); },
+    name:by('name'),f:Object.assign({meal:one(MEAL)},FOOD),set:function(x,to){ delete x.est;Object.assign(x,to); }},
+  'saved food':{at:top('savedFoods'),name:by('name'),once:true,need:['name','cal'],f:FOOD,make:function(){return {p:0,c:0,f:0};}},
+  'saved meal':{at:top('savedMeals'),name:by('name'),need:['name','items'],f:Object.assign({cat:one(MEAL),items:meal},FOOD),make:function(){return {cat:'other'};},
+    set:function(x,to){
+      if(to.items)['cal','p','c','f'].forEach(function(k){ if(!has(to,k))to[k]=total(to.items,k); });
+      Object.assign(x,to);
+    }},
+  'sleep':{at:top('sleepLog'),name:by('date'),once:true,need:['bed','wake'],f:{date:needDate,bed:clock,wake:clock,q:whole(1,5),note:may(MAX_NOTE)},
+    make:function(c){return {date:c.today,q:3,note:''};},
+    set:function(x,to){
+      Object.assign(x,to);
+      var min=function(t){return t.slice(0,2)*60+ +t.slice(3);},d=min(x.wake)-min(x.bed);
+      x.dur=d<=0?d+1440:d;
+    }},
+  'skill':{at:top('skills'),name:by('name'),need:['name'],f:{name:must(120),target:upTo(1e5),area:LIFE,readingId:ref('reading','book or podcast')},
+    make:function(){return {target:0,log:[],readingId:''};}},
+  'practice':{at:inside('skill',in1('skills'),'log'),name:by('date'),need:['min'],f:{min:whole(1,1440),date:needDate},make:function(c){return {date:c.today};}},
+  'reading':{at:top('reading'),name:by('title'),need:['title'],
+    f:{type:one(['book','podcast','other']),status:one(['want','reading','done']),title:must(MAX_TEXT),author:may(200),link:web,rating:whole(0,5)},
+    make:function(){return {type:'book',status:'want',author:'',link:'',rating:0,noteLog:[]};}},
+  'note':{at:inside('book or podcast',in1('reading'),'noteLog'),name:by('date'),need:['text'],keep:true,f:{title:may(200),text:must(MAX_NOTE),more:must(MAX_NOTE)},
+    make:function(c){return {date:c.today,title:''};},
+    set:function(x,to){ prose(x,to);if(x.html!=null)delete x.text;if(has(to,'title'))x.title=to.title; }},
+  'journal':{at:top('journal'),name:by('date'),need:['text'],keep:true,
+    f:{type:one(['daily','weekly','monthly']),date:needDate,mood:mood,area:LIFE,text:must(MAX_NOTE),more:must(MAX_NOTE)},
+    make:function(c){return {type:'daily',date:c.today,mood:'',area:''};},
+    set:function(x,to){ prose(x,to);delete to.more;Object.assign(x,to);if(x.html!=null)x.text=''; }},
+  'area':{at:top('areas'),name:by('name'),order:true,last:true,need:['name'],f:{name:must(60),hidden:yes},make:function(){return {hidden:false};}},
+  'vision':{at:function(s){ return s.vision.blocks; },last:true,keep:true,
+    name:function(x,s){ var a=byId(s.areas,x.area); return a?a.name:'Overall'; },
+    f:{area:LIFE,statement:may(MAX_NOTE),anti:may(MAX_NOTE),theme:may(MAX_TEXT)},
+    make:function(){return {area:'',statement:'',anti:'',theme:'',identities:[],values:[]};},
+    set:function(x,to,c){
+      var a=has(to,'area')?to.area:x.area;
+      if(c.s.vision.blocks.some(function(b){return b.id!==x.id&&b.area===a;}))reject('There is already a block for that life area');
+      Object.assign(x,to);
+    }},
+  'identity':{at:inside('vision block',block,'identities'),name:by('text'),need:['text'],f:WORDS,make:function(){return {};}},
+  'value':{at:inside('vision block',block,'values'),name:by('text'),need:['text'],f:WORDS,make:function(){return {};}},
+  'asset':{at:top('assets'),name:by('name'),need:['name'],f:{name:must(120),cat:one(['cash','invest','property','vehicle','other']),value:CASH},make:function(){return {cat:'other',value:0};}},
+  'debt':{at:top('debts'),name:by('name'),need:['name'],f:{name:must(120),balance:CASH,rate:upTo(1000),min:CASH},make:function(){return {balance:0,rate:0,min:0};}},
+  'net worth':{at:top('nwSnaps'),name:by('date'),f:{},make:function(c){
+      var n=c.app.worth?c.app.worth():reject('Terrain cannot add that up here');
+      c.s.nwSnaps=(c.s.nwSnaps||[]).filter(function(x){return x.date!==c.today;});
+      return {date:c.today,a:n.a,d:n.d,net:n.a-n.d};
+    }},
+  'budget':{at:top('budgetCats'),name:by('name'),need:['name'],f:{name:must(120),limit:CASH},make:function(){return {limit:0};}},
+  'expense':{at:top('spend'),name:function(x){return x.desc||x.date;},need:['amt'],f:{date:needDate,cat:ref('budgetCats','budget category'),desc:may(200),amt:some},
+    make:function(c){return {date:c.today,cat:'',desc:''};}},
+  'savings':{at:top('savings'),name:by('name'),need:['name','target'],f:{name:must(120),target:some,targetDate:date},make:function(){return {targetDate:null,contribs:[]};}},
+  'contribution':{at:inside('savings goal',in1('savings'),'contribs'),name:by('date'),need:['amt'],f:{amt:some,date:needDate},make:function(c){return {date:c.today};}},
+  'bill':{at:top('bills'),name:by('name'),need:['name','amt'],
+    f:{name:must(120),amt:some,kind:one(['bill','sub']),freq:one(['monthly','yearly']),day:whole(1,31),anchor:needDate,paid:yes},
+    make:function(c){return {kind:'bill',freq:'monthly',day:1,anchor:c.today,paidLog:[]};},
+    set:function(x,to,c){
+      var paid=to.paid;delete to.paid;Object.assign(x,to);
+      if(paid===undefined)return;
+      var next=c.app.nextBill?c.app.nextBill(x):reject('Terrain cannot mark that here');
+      x.paidLog=(x.paidLog||[]).filter(function(d){return d!==next;}).concat(paid&&next?next:[]).slice(-36);
+    }}
+};
+
+function listOf(p){ return has(LISTS,p.list)?LISTS[p.list]:reject('Terrain has no list called '+str(p.list,40)); }
+function copy(x){ return JSON.parse(JSON.stringify(x)); }
+function put(L,x,to,c){ if(L.set)L.set(x,to,c);else Object.assign(x,to); }
+/* The item a request means: its id, and what it is called now. */
+function found(L,s,p){
+  var x=byId(L.at(s,p),p.id)||reject('That item no longer exists');
+  if(!same(L.name(x,s),str(p.was,1e6)))reject('That is not what the item says');
+  return x;
+}
+function keepItem(s,p,x,today,more){
+  s.claudeRemoved=(s.claudeRemoved||[]).concat(Object.assign({at:today,from:p.list,item:x},p.in?{in:p.in}:{},more)).slice(-MAX_REMOVED);
+}
+var CHOICE={
+  name:may(60),theme:one(['light','dark']),accent:one(['sage','ocean','teal','rose','slate']),weekStart:one([0,1]),
+  goalSort:one(['custom','added','due']),projSort:one(['custom','added','due']),
+  todoSort:one(['smart','custom']),todoGroup:one(['none','area','goal','project'])
+};
+var OTHER={
+  debtExtra:function(s,v){ s.debtExtra=CASH(v); },
+  debtMode:function(s,v){ s.debtMode=one(['avalanche','snowball'])(v); },
+  macroGoals:function(s,v){ s.macroGoals=Object.assign({},s.macroGoals,parts(v,{cal:upTo(20000),p:upTo(2000),c:upTo(2000),f:upTo(2000)})); },
+  goalWeights:function(s,v){ var n=upTo(100); s.settings.goalWeights=Object.assign({},s.settings.goalWeights,parts(v,{steps:n,projects:n,tasks:n})); },
+  tab:function(s,v){ tabOf(s,v);s.settings.tabs[v.id]=yes(v.on); },
+  pin:function(s,v){ tabOf(s,v);s.settings.pinned=s.settings.pinned.filter(function(x){return x!==v.id;}).concat(yes(v.on)?v.id:[]); },
+  big3Next:function(s,v){ var d=needDate(v&&v.date);(s.big3[d]=s.big3[d]||{items:[],next:''}).next=str(v.text,MAX_TEXT); }
+};
+function tabOf(s,v){ if(!v||!has(s.settings.tabs,v.id))reject('Terrain has no such tab'); }
+
+Object.assign(OPS,{
+  'item.add':function(s,p,id,today,app){
+    var L=listOf(p),c={s:s,p:p,today:today,app:app};
+    if(!L.make)reject('That has its own way of being added');
+    var to=parts(p.set,L.f,s),list=L.at(s,p);
+    (L.need||[]).forEach(function(k){ if(!has(to,k))reject('Missing: '+k); });
+    var x=Object.assign({id:id},L.make(c));
+    put(L,x,to,c);
+    if(L.once&&list.some(function(y){return same(L.name(y,s),L.name(x,s));}))reject('That is already there');
+    L.at(s,p).push(x);
+    if(L.after)L.after(c);
+  },
+  /* Changes only what set mentions, or nothing if any of it is wrong. */
+  'item.edit':function(s,p,id,today,app){
+    var L=listOf(p),c={s:s,p:p,today:today,app:app},x=found(L,s,p),to=parts(p.set,L.f,s);
+    if(!Object.keys(to).length)reject('Nothing to change');
+    var was=copy(x),y=copy(x);
+    put(L,y,to,c);
+    if(L.once&&L.at(s,p).some(function(z){return z!==x&&same(L.name(z,s),L.name(y,s));}))reject('That is already there');
+    Object.keys(x).forEach(function(k){delete x[k];});
+    Object.assign(x,y);
+    if(L.keep)keepItem(s,p,was,today,{edited:true});
+    if(L.after)L.after(c);
+  },
+  'item.remove':function(s,p,id,today){
+    var L=listOf(p),x=found(L,s,p),list=L.at(s,p);
+    if(L.last&&list.length<2)reject('The last one has to stay');
+    list.splice(list.indexOf(x),1);
+    keepItem(s,p,x,today,L.drop?{also:L.drop(s,x)}:null);
+    if(L.after)L.after({s:s,p:p});
+  },
+  /* Brings back the last thing taken out here, or how it was before an edit. */
+  'item.restore':function(s,p){
+    var L=listOf(p),kept=s.claudeRemoved||[];
+    var at=kept.map(function(k){return k.from===p.list&&!!k.item&&(Array.isArray(k.item)?p.all===true:k.item.id===p.id);}).lastIndexOf(true);
+    if(at<0)reject('There is no copy of that');
+    var k=kept[at],list=L.at(s,k.in?{in:k.in}:{}),was=!Array.isArray(k.item)&&byId(list,k.item.id);
+    if(k.edited&&!was)reject('That item no longer exists');
+    if(!k.edited&&was)reject('That is already there');
+    if(k.edited)list[list.indexOf(was)]=k.item;
+    else [].concat(k.item).forEach(function(x){ if(!byId(list,x.id))list.push(x); });
+    Object.keys(k.also||{}).forEach(function(key){ s[key]=(s[key]||[]).concat(k.also[key]); });
+    s.claudeRemoved=kept.filter(function(x,i){return i!==at;});
+    if(L.after)L.after({s:s,p:{in:k.in}});
+  },
+  /* Puts an item in front of another, or last. */
+  'item.move':function(s,p){
+    var L=listOf(p),x=found(L,s,p),list=L.at(s,p);
+    if(!L.order)reject('That list has no order of its own');
+    var next=p.before?byId(list,p.before)||reject('That item no longer exists'):null;
+    if(next===x)reject('Nothing to move');
+    list.splice(list.indexOf(x),1);
+    list.splice(next?list.indexOf(next):list.length,0,x);
+  },
+  /* The page's own two clear buttons: finished to-dos, and the running plan.
+     count is how many you were told would go. */
+  'item.clear':function(s,p,id,today){
+    if(p.list!=='todo'&&p.list!=='planned run')reject('That list cannot be cleared');
+    var list=listOf(p).at(s,p),gone=list.filter(function(x){return p.list!=='todo'||x.done;});
+    if(!gone.length)reject('Nothing to clear');
+    if(gone.length!==p.count)reject('There are '+gone.length+' now, not '+str(String(p.count),10));
+    s[p.list==='todo'?'todos':'runPlan']=list.filter(function(x){return gone.indexOf(x)<0;});
+    keepItem(s,p,gone,today);
+  },
+  /* Builds a race plan the way the page does. It takes the place of the plan
+     you have, so count says how many planned runs that is. */
+  'run.program':function(s,p,id,today,app){
+    if(!app.planRuns)reject('Terrain cannot build a plan here');
+    var race=needDate(p.race),dist=one(['marathon','half'])(p.dist),have=s.runPlan||[];
+    var weeks=Math.min(Math.round(within(p.weeks||16,20)),Math.floor((Date.parse(race)-Date.parse(today))/6048e5));
+    var days=DAYS.filter(function(d){return (p.days||[]).indexOf(d)>=0;});
+    if(weeks<4)reject('That race is too soon to build a plan around');
+    if(!days.length)reject('No days given');
+    if(have.length!==(p.count||0))reject('There are '+have.length+' planned runs now');
+    var plan=app.planRuns(race,weeks,dist,days,has(p,'longDay')?one(DAYS)(p.longDay):null);
+    if(have.length)keepItem(s,{list:'planned run'},have,today);
+    s.runPlan=plan;
+  },
+  'setting.set':function(s,p){
+    var keys=Object.keys(p.set||{}),t=copy({settings:s.settings,big3:s.big3||{},macroGoals:s.macroGoals});
+    if(!keys.length)reject('Nothing to change');
+    keys.forEach(function(k){
+      if(has(CHOICE,k))t.settings[k]=CHOICE[k](p.set[k]);
+      else if(has(OTHER,k))OTHER[k](t,p.set[k]);
+      else reject('Cannot change that: '+k.slice(0,40));
+    });
+    Object.assign(s,t);
+  },
+  /* Replaces an answer in the weekly review, where review.add only adds. */
+  'review.set':function(s,p,id,today){
+    var week=needDate(p.week),to=parts(p.answers,REVIEW.reduce(function(f,k){f[k]=may(MAX_NOTE);return f;},{}));
+    if(!Object.keys(to).length)reject('No answers');
+    s.reviews=s.reviews||{};
+    keepItem(s,{list:'review'},Object.assign({id:week},s.reviews[week]),today,{edited:true});
+    s.reviews[week]=Object.assign({},s.reviews[week],to);
+  }
+});
+
 function ledger(s){ return Array.isArray(s.claudeOps)?s.claudeOps:(s.claudeOps=[]); }
 function appliedIds(s){ return s&&Array.isArray(s.claudeOps)?s.claudeOps.slice():[]; }
 
 /* Applies ops in order, mutating state. Returns
    {applied:[id], already:[id], rejected:[{id,note}]}. Already-applied ids are
    skipped, so a redelivered request is harmless. app holds what only the page
-   can do: complete(todo), its own way of checking one off. */
+   can do: complete(todo), nextBill(bill), planRuns(...) and worth(). */
 function apply(state,ops,today,app){
   var out={applied:[],already:[],rejected:[]};
   var done=ledger(state);

@@ -381,3 +381,164 @@ test('swaps a planned run and workout in one go, and nothing if part of it is st
   r=apply(s,[mv('h',{planId:'w',from:DAY,to:'2030-01-20'},{planId:'w2',from:'2030-01-20',to:DAY})],DAY);
   assert.deepStrictEqual(r.applied,['h']);
 });
+
+const full=()=>Object.assign(base(),{habits:[{id:'h1',name:'Read'}],habitLog:{},macroLog:{[DAY]:[{id:'f1',name:'Eggs',meal:'breakfast',cal:200,p:12,c:1,f:14,est:true}]},
+  big3:{[DAY]:{items:[{id:'b1',text:'One',done:true}],next:''}},reviews:{},macroGoals:{cal:2000,p:100,c:200,f:60},
+  settings:{tabs:{sleep:true},pinned:[],goalWeights:{steps:30,projects:40,tasks:30},theme:'light'},
+  vision:{blocks:[{id:'v1',area:'',statement:'Old',anti:'',theme:'',identities:[],values:[]}]},
+  workouts:[{id:'w1',name:'Push',exercises:[{id:'e1',name:'Bench',alts:[{id:'e1a',name:'Dips'}]},{id:'e2',name:'Press'}]}],
+  workoutLog:[],workoutSched:[{id:'ws1',date:DAY,workoutId:'w1'}],runPlan:[{id:'rp1',date:DAY,label:'Easy run · 3 mi',miles:3,kind:'easy'}],
+  runs:[{id:'r1',date:DAY,mi:3,sec:1800}]});
+let n=0;
+const run=(s,name,p,app)=>{const id='x'+(++n),r=apply(s,[op(id,name,p)],DAY,app);return r.rejected.length?r.rejected[0].note:'c_'+id;};
+const add=(s,list,set,within)=>run(s,'item.add',Object.assign({list,set},within&&{in:within}));
+
+test('adds, edits, deletes and brings back an item in every plain list',()=>{
+  const s=full();
+  [['project','projects',{name:'P'},'P',{name:'Q',color:'plum'}],['habit','habits',{name:'H'},'H',{kind:'progress'}],
+   ['inbox','inbox',{text:'I'},'I',{text:'J'}],['win','wins',{text:'W'},'W',{date:'2030-01-02'}],['bucket','bucket',{text:'B',cat:'Travel'},'B',{done:true}],
+   ['calendar','meetings',{kind:'appointment',title:'Dentist',date:'2030-02-01',time:'08:20',end:'09:00',loc:'Main St'},'Dentist',{date:'2030-02-02'}],
+   ['workout','workouts',{name:'Legs'},'Legs',{name:'Legs B'}],['saved food','savedFoods',{name:'Oats',cal:150},'Oats',{p:5}],
+   ['sleep','sleepLog',{bed:'22:30',wake:'06:00'},DAY,{q:4}],['skill','skills',{name:'Spanish',target:100},'Spanish',{area:'home'}],
+   ['reading','reading',{title:'Book',link:'example.com'},'Book',{status:'done',rating:5}],['journal','journal',{text:'Good <b>day</b>',mood:4},DAY,{more:'Later'}],
+   ['area','areas',{name:'Fun'},'Fun',{hidden:true}],['asset','assets',{name:'Car',cat:'vehicle',value:9000},'Car',{value:8000}],
+   ['debt','debts',{name:'Loan',balance:500,rate:5},'Loan',{balance:400}],['budget','budgetCats',{name:'Food',limit:300},'Food',{limit:250}],
+   ['expense','spend',{amt:12.5,desc:'Lunch'},'Lunch',{amt:13}],['savings','savings',{name:'Fund',target:1000},'Fund',{targetDate:'2031-01-01'}],
+   ['bill','bills',{name:'Rent',amt:900},'Rent',{day:3}]].forEach(([list,key,set,was,edit])=>{
+    const id=add(s,list,set),find=()=>s[key].find(x=>x.id===id);
+    assert.ok(find(),list+': '+id);
+    assert.match(run(s,'item.edit',{list,id,was:'something else',set:edit}),/not what the item says/);
+    assert.match(run(s,'item.edit',{list,id,was,set:{nope:1}}),/Cannot change that/);
+    assert.match(run(s,'item.edit',{list,id,was,set:edit}),/^c_/,list);
+    const k=Object.keys(edit)[0];if(k!=='more')assert.deepStrictEqual(find()[k],edit[k],list);
+    const now=edit.name||edit.title||edit.text||(was===DAY?DAY:was),is=JSON.stringify(find());
+    assert.match(run(s,'item.remove',{list,id}),/not what the item says/);
+    assert.match(run(s,'item.remove',{list,id,was:now}),/^c_/,list);
+    assert.ok(!find(),list);
+    assert.match(run(s,'item.restore',{list,id}),/^c_/,list);
+    assert.strictEqual(JSON.stringify(find()),is);
+  });
+  assert.strictEqual(s.reading[0].link,'https://example.com');
+  assert.strictEqual(s.journal[0].html,'Good &lt;b&gt;day&lt;/b&gt;<br><br>Later');
+  assert.strictEqual(s.sleepLog[0].dur,450);
+  assert.match(add(s,'sleep',{bed:'23:00',wake:'06:00'}),/already there/);
+  assert.match(add(s,'asset',{cat:'cash'}),/Missing: name/);
+  assert.match(add(s,'todo',{text:'x'}),/own way/);
+  assert.match(add(s,'constructor',{text:'x'}),/no list called/);
+});
+
+test('edits what sits inside something else',()=>{
+  const s=full();
+  const t=add(s,'task',{text:'Paint',due:'2030-02-01'},'p1');
+  assert.deepStrictEqual([s.projects[0].tasks[0].goalId,s.projects[0].tasks[0].status],['g1','todo']);
+  run(s,'item.edit',{list:'task',in:'p1',id:t,was:'Paint',set:{status:'done'}});
+  assert.strictEqual(s.projects[0].tasks[0].completedAt,DAY);
+  run(s,'item.edit',{list:'task',in:'p1',id:t,was:'Paint',set:{status:'review',text:'Paint it'}});
+  assert.deepStrictEqual([s.projects[0].tasks[0].completedAt,s.projects[0].tasks[0].text],[undefined,'Paint it']);
+  add(s,'subtask',{text:'Buy brush'},t);add(s,'time',{min:25},t);const x=add(s,'time',{min:5},t);
+  assert.strictEqual(s.projects[0].tasks[0].focusMin,30);
+  run(s,'item.remove',{list:'time',in:t,id:x,was:DAY});
+  assert.deepStrictEqual([s.projects[0].tasks[0].focusMin,s.projects[0].tasks[0].subs[0].text],[25,'Buy brush']);
+  add(s,'alternative',{name:'Machine press'},['w1','e2']);
+  assert.strictEqual(s.workouts[0].exercises[1].alts[0].name,'Machine press');
+  add(s,'identity',{text:'Calm'},'v1');
+  assert.strictEqual(s.vision.blocks[0].identities[0].text,'Calm');
+  const sv=add(s,'savings',{name:'Fund',target:100});add(s,'contribution',{amt:20},sv);
+  assert.strictEqual(s.savings[0].contribs[0].amt,20);
+  const b=add(s,'reading',{title:'Book'}),nt=add(s,'note',{text:'Idea'},b);
+  run(s,'item.edit',{list:'note',in:b,id:nt,was:DAY,set:{title:'Ch 1'}});
+  assert.deepStrictEqual([s.reading[0].noteLog[0].html,s.reading[0].noteLog[0].title],['Idea','Ch 1']);
+  assert.match(add(s,'task',{text:'x'},'nope'),/project no longer exists/);
+  assert.match(run(s,'item.edit',{list:'food',in:DAY,id:'f1',was:'Eggs',set:{cal:220}}),/^c_/);
+  assert.deepStrictEqual([s.macroLog[DAY][0].cal,s.macroLog[DAY][0].est],[220,undefined]);
+  run(s,'item.remove',{list:'food',in:DAY,id:'f1',was:'Eggs'});
+  assert.strictEqual(s.macroLog[DAY].length,0);
+  run(s,'item.restore',{list:'food',id:'f1'});
+  assert.strictEqual(s.macroLog[DAY][0].name,'Eggs');
+  run(s,'item.edit',{list:'big3',in:DAY,id:'b1',was:'One',set:{done:false,text:'Won'}});
+  assert.deepStrictEqual(s.big3[DAY].items,[{id:'b1',text:'Won',done:false}]);
+});
+
+test('edits a to-do as the page does, and a mistake changes nothing',()=>{
+  const s=full(),app={complete:t=>{t.done=!t.done;}};
+  const ed=(set,was='Mine')=>run(s,'item.edit',{list:'todo',id:'t1',was,set},app);
+  const before=JSON.stringify(s.todos[0]);
+  [{due:'2030-02-31'},{text:'New',priority:'urgent'},{recur:{f:'days'}},{projectId:'nope'},{}].forEach(set=>assert.doesNotMatch(ed(set),/^c_/));
+  assert.strictEqual(JSON.stringify(s.todos[0]),before);
+  ed({text:'Renamed',projectId:'p1',due:'2030-01-20',recur:{f:'days',days:[5,1]}});
+  assert.deepStrictEqual([s.todos[0].text,s.todos[0].goalId,s.todos[0].area,s.todos[0].postpones,s.todos[0].recur.days],['Renamed','g1','home',1,[1,5]]);
+  ed({done:true},'Renamed');assert.strictEqual(s.todos[0].done,true);
+  ed({done:true},'Renamed');assert.strictEqual(s.todos[0].done,true);
+  run(s,'item.edit',{list:'todo',id:'t2',was:'Finished',set:{done:false}},app);
+  assert.strictEqual(s.todos[1].done,false);
+});
+
+test('logs workout sets by exercise name and keeps the old ones when they change',()=>{
+  const s=full();
+  assert.match(add(s,'session',{workoutId:'w1',date:DAY,sets:[{exercise:'Squat',r:5}]}),/not in the workout/);
+  assert.strictEqual(s.workoutLog.length,0);
+  const id=add(s,'session',{workoutId:'w1',date:DAY,sets:[{exercise:'bench',w:185,r:8},{exercise:'Dips',r:12}]});
+  assert.deepStrictEqual(s.workoutLog[0].sets,[{exId:'e1',exName:'Bench',w:185,r:8},{exId:'e1a',exName:'Dips',w:0,r:12}]);
+  run(s,'item.edit',{list:'session',id,was:'Push',set:{addSets:[{exercise:'Press',w:95,r:6}]}});
+  assert.strictEqual(s.workoutLog[0].sets.length,3);
+  run(s,'item.restore',{list:'session',id});
+  assert.strictEqual(s.workoutLog[0].sets.length,2);
+  assert.match(add(s,'session',{workoutId:'w1',date:DAY}),/already logged/);
+});
+
+test('deleting a workout takes its planned days along, and both come back',()=>{
+  const s=full();
+  run(s,'item.remove',{list:'workout',id:'w1',was:'Push'});
+  assert.deepStrictEqual([s.workouts.length,s.workoutSched.length],[0,0]);
+  run(s,'item.restore',{list:'workout',id:'w1'});
+  assert.deepStrictEqual([s.workouts.length,s.workoutSched[0].id],[1,'ws1']);
+});
+
+test('moves items, clears a list only by its true count, and keeps the last block',()=>{
+  const s=full();
+  assert.match(run(s,'item.move',{list:'exercise',in:'w1',id:'e2',was:'Press',before:'e1'}),/^c_/);
+  assert.deepStrictEqual(s.workouts[0].exercises.map(x=>x.id),['e2','e1']);
+  run(s,'item.move',{list:'exercise',in:'w1',id:'e2',was:'Press'});
+  assert.deepStrictEqual(s.workouts[0].exercises.map(x=>x.id),['e1','e2']);
+  assert.match(run(s,'item.clear',{list:'todo',count:2}),/There are 1 now/);
+  run(s,'item.clear',{list:'todo',count:1});
+  assert.deepStrictEqual(s.todos.map(x=>x.id),['t1']);
+  run(s,'item.restore',{list:'todo',all:true});
+  assert.deepStrictEqual(s.todos.map(x=>x.id),['t1','t2']);
+  assert.match(run(s,'item.clear',{list:'habit',count:1}),/cannot be cleared/);
+  assert.match(run(s,'item.remove',{list:'vision',id:'v1',was:'Overall'}),/has to stay/);
+  assert.match(add(s,'vision',{statement:'x'}),/already a block/);
+  assert.match(add(s,'vision',{area:'home'}),/^c_/);
+});
+
+test('changes settings and targets together or not at all, and builds a race plan',()=>{
+  const s=full();
+  assert.match(run(s,'setting.set',{set:{theme:'dark',macroGoals:{cal:-1}}}),/out of range/);
+  assert.strictEqual(s.settings.theme,'light');
+  run(s,'setting.set',{set:{theme:'dark',macroGoals:{p:150},tab:{id:'sleep',on:false},debtMode:'snowball',big3Next:{date:DAY,text:'Call'}}});
+  assert.deepStrictEqual([s.settings.theme,s.macroGoals.p,s.macroGoals.cal,s.settings.tabs.sleep,s.debtMode,s.big3[DAY].next],['dark',150,2000,false,'snowball','Call']);
+  const app={planRuns:(...a)=>[{id:'new',date:a[0],label:a.slice(1).join()}]},p={race:'2030-05-01',dist:'half',weeks:12,days:[2,6],longDay:6};
+  assert.match(run(s,'run.program',p,app),/There are 1 planned/);
+  run(s,'run.program',{...p,count:1},app);
+  assert.deepStrictEqual(s.runPlan,[{id:'new',date:'2030-05-01',label:'12,half,2,6,6'}]);
+  run(s,'habit.log',{habitId:'h1',date:DAY});run(s,'habit.log',{habitId:'h1',date:DAY,undo:true});
+  assert.deepStrictEqual(s.habitLog[DAY],{});
+  run(s,'review.set',{week:DAY,answers:{worked:'A'}});run(s,'review.set',{week:DAY,answers:{worked:'B'}});
+  assert.strictEqual(s.reviews[DAY].worked,'B');
+});
+
+test('works out bills, net worth and run labels',()=>{
+  const s=full(),app={nextBill:()=>'2030-02-01',worth:()=>({a:10,d:4})};
+  const id=add(s,'bill',{name:'Rent',amt:900});
+  const paid=v=>run(s,'item.edit',{list:'bill',id,was:'Rent',set:{paid:v}},app);
+  paid(true);paid(true);assert.deepStrictEqual(s.bills[0].paidLog,['2030-02-01']);
+  paid(false);assert.deepStrictEqual(s.bills[0].paidLog,[]);
+  run(s,'item.add',{list:'net worth'},app);run(s,'item.add',{list:'net worth'},app);
+  assert.deepStrictEqual(s.nwSnaps.map(x=>x.net),[6]);
+  run(s,'item.edit',{list:'planned run',id:'rp1',was:DAY,set:{miles:5}});
+  assert.strictEqual(s.runPlan[0].label,'Easy run · 5 mi');
+  const e=add(s,'calendar',{kind:'pto',title:'PTO',date:DAY,endDate:'2030-01-17',time:'08:00',link:'https://x.y'});
+  assert.deepStrictEqual([s.meetings[0].endDate,s.meetings[0].time,s.meetings[0].link],['2030-01-17','','']);
+  run(s,'item.edit',{list:'calendar',id:e,was:'PTO',set:{date:'2030-02-01'}});
+  assert.strictEqual(s.meetings[0].endDate,'');
+});
