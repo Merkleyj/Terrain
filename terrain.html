@@ -4661,7 +4661,9 @@ const Sync={
     const saved=await window.storage.get(devKey).catch(()=>null);
     let dev=saved&&saved.value;
     if(!dev){dev=Date.now().toString(36)+Math.random().toString(36).slice(2,10);await window.storage.set(devKey,dev);}
-    const r=await this.sb.rpc('claim_claude_ops',{p_device:dev});
+    // 'u:' marks a page that updates itself. The database gives nothing to older
+    // pages, which would turn down requests they don't know.
+    const r=await this.sb.rpc('claim_claude_ops',{p_device:'u:'+dev});
     if(r.error||!r.data||!r.data.length)return true;
     const remote=await this.backend.fetch();
     if(!remote||!(await ready()))return false;
