@@ -115,3 +115,11 @@ test('reads a stream that arrives in pieces', () => {
   assert.deepStrictEqual(a.done, [{ text: 'Hi' }]);
   assert.deepStrictEqual(Voice.events(a.rest + 'xt":"x"}\n\n').done, [{ text: 'x' }]);
 });
+
+test('balances, debts and bills are there to ask about, without the employer', () => {
+  const money = { asOf: '2026-01-01', accounts: [{ name: 'Checking', type: 'cash', value: 10 }, { name: 'Acme plan', type: 'retirement', value: 20 }], debts: [{ name: 'Car', balance: 5 }] };
+  const m = JSON.parse(snapshot({ money }, new Date(), 'acme')).money;
+  assert.deepStrictEqual(m.accounts.map(x => x.name), ['Checking']);
+  assert.strictEqual(m.debts[0].balance, 5);
+  assert.deepStrictEqual(m.bills, []);
+});

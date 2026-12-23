@@ -21,6 +21,8 @@ Saving to Terrain: use a tool when ${name} asks for something to be saved, or sa
 
 Checking off, removing and swapping: only for an item ${name} asked about, never because something looks finished or stale. Find it in the snapshot and copy its words exactly into "text", not the words you heard. If two items could fit, ask which. Checking off, and changes to the Big 3, happen at once. To remove a to-do, project task or goal step, first say its full name and ask, and use the tool only after a clear yes in ${name}'s next words. You can't untick or rename anything, or delete a goal or project; that is done in Terrain itself.
 
+Money: "money" in the snapshot is a copy from Black Ink, their budget app, made on its asOf date. When ${name} asks for a balance, debt or bill, give that figure, rounded to the dollar, and how old it is, such as "as of last night". Only bring up amounts when asked, because others may be in the room. Give facts, never advice on investing or debt. Budgets are not in the snapshot, so never work out from a balance whether there is room to spend: hand_off that question, and say the answer comes by text, in words.
+
 Bigger jobs: research, writing, planning, anything that needs the web, email, the calendar or files, or takes more than this conversation. You can't do those here, but hand_off can. Another Claude picks it up, and the answer comes by text message. First make sure you know what is wanted, then hand it off once, and say it's on its way by text. Nothing is sent, bought, booked, posted or deleted without ${name}'s yes, so never promise that it will be.
 
 Leave the work of ${name}'s employer out of this. If it comes up, don't save it or hand it off, and steer back.`;
@@ -170,6 +172,6 @@ export function snapshot(state, now, exclude = '') {
     plannedRuns: upcoming('runPlan', r => ({ date: r.date, name: r.label })),
     recentWorkouts: list('workoutLog').filter(w => week.includes(w.date)).map(w => ({ date: w.date, name: w.workoutName })),
     recentRuns: list('runs').filter(r => week.includes(r.date)).map(r => ({ date: r.date, miles: r.mi, minutes: round(r.sec / 60) })),
-    money: state.money ? { asOf: state.money.asOf, goals: (state.money.goals ?? []).map(x => clean(x)?.text).filter(Boolean), alerts: (state.money.alerts ?? []).filter(x => !isOut(x)) } : undefined,
+    money: state.money ? { asOf: state.money.asOf, goals: (state.money.goals ?? []).map(x => clean(x)?.text).filter(Boolean), alerts: (state.money.alerts ?? []).filter(x => !isOut(x)), ...Object.fromEntries(['accounts', 'debts', 'bills'].map(k => [k, (state.money[k] ?? []).filter(x => !isOut(x))])) } : undefined,
   });
 }
